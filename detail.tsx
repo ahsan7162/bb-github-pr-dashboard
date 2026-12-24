@@ -641,7 +641,10 @@ function FileDiff({
   const [open, setOpen] = useState(defaultOpen);
   const [range, setRange] = useState<CommentRange | null>(null);
   const rows = useMemo(() => (file.patch ? parsePatch(file.patch) : []), [file.patch]);
-  const fileThreads = review.threads.filter((t) => t.path === file.path && (t.isPending || !t.isOutdated));
+  const fileThreads = useMemo(
+    () => review.threads.filter((t) => t.path === file.path && (t.isPending || !t.isOutdated)),
+    [review.threads, file.path],
+  );
   const draftCount = fileThreads.filter((t) => t.isPending).length;
   const openCount = fileThreads.filter((t) => !t.isPending && !t.isResolved).length;
   const icon = FILE_ICON[file.status] ?? { name: "DiffModified", className: "text-warning-text" };
@@ -652,12 +655,31 @@ function FileDiff({
   }, [holdsTarget, target]);
 
   // Clicking the gutter +, or selecting line numbers (click, Shift-click, drag), opens the comment box.
-  const pick = (selection: SelectedLineRange | null) => {
-    if (!selection) return;
-    const next = rangeFromSelection(rows, selection);
-    if (next) setRange(next);
-    else toast.error("A comment can only cover lines inside one hunk of the diff.");
-  };
+  const pick = useCallback(
+    (selection: SelectedLineRange | null) => {
+      if (!selection) return;
+      const next = rangeFromSelection(rows, selection);
+      if (next) setRange(next);
+      else toast.error("A comment can only cover lines inside one hunk of the diff.");
+    },
+    [rows],
+  );
+  // The viewer rebuilds the whole diff when it gets a new options object, so keep one while nothing in it changes.
+  const options = useMemo(
+    () => ({
+      diffStyle: view === "split" ? ("split" as const) : ("unified" as const),
+      overflow: view === "split" ? ("wrap" as const) : ("scroll" as const),
+      theme: codeTheme.name,
+      themeType: codeTheme.mode,
+      disableFileHeader: true,
+      enableGutterUtility: true,
+      onGutterUtilityClick: pick,
+      enableLineSelection: true,
+      controlledSelection: true,
+      onLineSelectionEnd: pick,
+    }),
+    [view, codeTheme.name, codeTheme.mode, pick],
+  );
   const save = (target: CommentRange, mode: "review" | "single") => async (body: string) => {
     const result = await rpc.call("pr_line_comment", {
       prId: review.prId,
@@ -776,18 +798,7 @@ function FileDiff({
             <DiffBoundary url={`${review.prUrl}/files`}>
             <PatchDiff<LineNote>
               patch={fullPatch(file)}
-              options={{
-                diffStyle: view === "split" ? "split" : "unified",
-                overflow: view === "split" ? "wrap" : "scroll",
-                theme: codeTheme.name,
-                themeType: codeTheme.mode,
-                disableFileHeader: true,
-                enableGutterUtility: true,
-                onGutterUtilityClick: pick,
-                enableLineSelection: true,
-                controlledSelection: true,
-                onLineSelectionEnd: pick,
-              }}
+              options={options}
               selectedLines={
                 range
                   ? {
@@ -1093,7 +1104,7 @@ function FilesTab({
           file={f}
           view={view}
           codeTheme={codeTheme}
-          defaultOpen={i < 3 || threads.some((t) => t.path === f.path)}
+          defaultOpen={i < 3 || threads.some((t) => t.path === f.path && !t.isResolved)}
           review={review}
           target={target}
           flash={flash}
