@@ -1,7 +1,7 @@
 // Run: node --test prs.test.ts   (Node 22.18+ strips the types itself)
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { FOCUS, leadBlocker, prSteps, saidByStops, detailSteps, canMerge, detailBlockersOf, jiraHref, jiraPrefixes, jiraSite, linkJira, findingsPrompt, fixSubjects, subjectKey, projectFor, linkCandidates, isSetAside, mergeAlerts, nextCheckMinutes, parsePrsArgs, prForAgent, agentTarget, canSubmitReview, checkOf, canDeleteBranch, failedRunIds, filesHeadOid, fixPrompt, repoOfRemote, matchesSearch, commentRange, commentTarget, fullPatch, prFromUrl, rangeFromSelection, diffWatch, latestChecks, parsePatch, pushText, reviewEvents, seePr, snoozeUntil, stackOf, threadStatus, toDetail, toFiles, toList, toPr, toWatched, withDetails, type AgentThread, type Alert, type RawDetail, type RawPr, type RawWatchPr, type Thread, type Watched } from "./prs.ts";
+import { FOCUS, leadBlocker, prSteps, saidByStops, nextMoves, storyOf, gist, commitsSinceReview, detailSteps, canMerge, detailBlockersOf, jiraHref, jiraPrefixes, jiraSite, linkJira, findingsPrompt, fixSubjects, subjectKey, projectFor, linkCandidates, isSetAside, mergeAlerts, nextCheckMinutes, parsePrsArgs, prForAgent, agentTarget, canSubmitReview, checkOf, canDeleteBranch, failedRunIds, filesHeadOid, fixPrompt, repoOfRemote, matchesSearch, commentRange, commentTarget, fullPatch, prFromUrl, rangeFromSelection, diffWatch, latestChecks, parsePatch, pushText, reviewEvents, seePr, snoozeUntil, stackOf, threadStatus, toDetail, toFiles, toList, toPr, toWatched, withDetails, type AgentThread, type Alert, type RawDetail, type RawPr, type RawWatchPr, type Thread, type Watched } from "./prs.ts";
 import { detailsQuery, LIST_TABS, listQuery } from "./queries.ts";
 
 test("every tab's request also asks which PRs name you; only open tabs load details", () => {
@@ -781,4 +781,45 @@ test("a tile shows exactly the PRs it counts", () => {
   const names = (p: typeof ready) => Object.entries(FOCUS).filter(([, test]) => test(p)).map(([k]) => k);
   assert.deepEqual(names(ready), ["ready"]);
   assert.deepEqual(names(failing), ["failing", "changes"]);
+});
+
+test("whose move it is: yours first in plain words, everyone else's by name", () => {
+  const note = (author: string, body = "Why **this**?") => ({ id: "", canDelete: false, author, avatarUrl: null, body, createdAt: "2026-01-01T00:00:00Z", url: `u/${author}/${body}` });
+  const thread = (id: string, authors: string[], o: Partial<Thread> = {}): Thread => ({
+    id, path: "src/a.ts", side: "RIGHT", startLine: null, isPending: false, line: 4, isResolved: false, isOutdated: false, resolvedBy: null, canToggleResolved: true, diffHunk: null,
+    comments: authors.map((a) => note(a)), awaitingReply: authors.at(-1) !== "ann", ...o,
+  });
+  const check = (name: string, status: "failing" | "pending" | "passing") => ({ name, workflow: "CI", isRequired: true, status, conclusion: null, url: null, title: null, summary: null, annotations: [] });
+  const d = {
+    ...toDetail(rawDetail), state: "OPEN", isDraft: false, author: "ann", viewer: "ann", conflicts: false, behind: false, blocked: true, pendingReviewId: null, stackedOn: null, baseRefName: "main",
+    checks: [check("unit", "failing"), check("lint", "pending")],
+    threads: [thread("1", ["bo"]), thread("2", ["bo", "ann"]), thread("3", ["bo"], { isResolved: true }), thread("4", ["ann"], { isPending: true })],
+    reviewers: [{ name: "bo", avatarUrl: null, team: false, state: "CHANGES_REQUESTED" }, { name: "cy", avatarUrl: null, team: false, state: "REQUESTED" }],
+    commits: ["c", "b", "a"].map((oid) => ({ oid, shortOid: oid, headline: oid, author: "ann", avatarUrl: null, committedDate: "2026-01-01T00:00:00Z", ci: null })), myReviewOid: "a",
+  };
+  const said = (viewer: string, o = {}) => { const m = nextMoves({ ...d, viewer, ...o }); return [m.yours.map((x) => x.text), m.others.map((x) => x.text)]; };
+  assert.deepEqual(said("ann"), [["Fix unit", "Answer bo"], ["bo to read your answer", "bo to review it again", "cy to review it", "1 check to finish"]]);
+  assert.deepEqual(said("bo"), [["Read ann's answer", "Look at 2 new commits"], ["ann to fix unit", "ann to answer you", "cy to review it", "1 check to finish"]]);
+  assert.deepEqual(said("cy", { myReviewOid: null })[0], ["Review it"]);
+  const answer = nextMoves(d).yours[1];
+  assert.deepEqual([answer.where, answer.detail, answer.go], ["a.ts:4", "Why this?", { thread: "1" }]);
+  assert.deepEqual(said("ann", { state: "MERGED" }), [[], []]);
+  assert.equal(commitsSinceReview({ ...d, myReviewOid: "gone" }), 3);
+  assert.equal(gist("<!-- bot -->\n\n## See [the docs](x) for `A_B`\nmore"), "See the docs for A_B");
+});
+
+test("a PR's story: commits in a row are one step, line comments join the review they were sent with", () => {
+  const at = (h: number) => `2026-01-01T0${h}:00:00Z`;
+  const say = (author: string, h: number, o = {}) => ({ id: "", canDelete: false, author, avatarUrl: null, body: "b", createdAt: at(h), url: `${author}${h}`, reviewState: null, ...o });
+  const commit = (oid: string, h: number, author = "ann") => ({ oid, shortOid: oid, headline: oid, author, avatarUrl: null, committedDate: at(h), ci: null });
+  const thread = (h: number, o = {}) => ({ ...toDetail(rawDetail).threads[0], isPending: false, reviewUrl: "bo5", comments: [say("bo", h)], ...o });
+  const story = storyOf({
+    url: "pr", timeline: [say("ann", 0, { url: "pr" }), say("bo", 5, { reviewState: "CHANGES_REQUESTED" }), say("ann", 6)],
+    // Written before a commit landed, sent after it: still that review's.
+    threads: [thread(1), thread(4), thread(4, { isPending: true }), thread(8, { reviewUrl: "bare" }), thread(8, { reviewUrl: "bare" })], commits: [commit("c", 7), commit("b", 3), commit("a", 2)],
+  });
+  assert.deepEqual(
+    story.map((s) => `${s.author} ${s.kind} ${s.at.slice(12, 13)} ${s.kind === "commits" ? s.commits.map((c) => c.oid).join("") : s.kind === "review" ? `${s.entry?.reviewState ?? "lines"} ${s.threads.length}` : ""}`.trim()),
+    ["ann commits 3 ab", "bo review 5 CHANGES_REQUESTED 2", "ann comment 6", "ann commits 7 c", "bo review 8 lines 2"],
+  );
 });

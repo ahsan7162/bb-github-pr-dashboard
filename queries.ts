@@ -89,7 +89,7 @@ export const PR_DETAIL_QUERY = `query($owner: String!, $name: String!, $number: 
     repository { nameWithOwner viewerPermission defaultBranchRef { name } viewerDefaultMergeMethod squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed } ${STACK}
     reviewThreads(first: 100) { nodes {
       id isResolved isOutdated viewerCanResolve viewerCanUnresolve path line originalLine startLine diffSide resolvedBy { login }
-      comments(first: 50) { nodes { ${COMMENT} diffHunk state } }
+      comments(first: 50) { nodes { ${COMMENT} diffHunk state pullRequestReview { url } } }
     } }
     pendingReview: reviews(states: PENDING, first: 1) { nodes { id } }
     viewerLatestReview { commit { oid } }

@@ -182,6 +182,7 @@ const detailSchema = z.object({
       resolvedBy: z.string().nullable(),
       canToggleResolved: z.boolean(),
       diffHunk: z.string().nullable(),
+      reviewUrl: z.string().nullable(),
       comments: z.array(commentSchema),
       awaitingReply: z.boolean(),
     }),

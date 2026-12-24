@@ -327,6 +327,122 @@ export function detailSteps(d: PrDetail): PrStep[] {
   return steps.map((s) => (s.key === "checks" ? { ...s, text } : s));
 }
 
+/** Commits since your latest review; all the loaded ones when that review's commit is gone (a force-push, or older than the last 100). */
+export function commitsSinceReview(d: Pick<PrDetail, "state" | "myReviewOid" | "commits">): number {
+  if (d.state !== "OPEN" || !d.myReviewOid) return 0;
+  const at = d.commits.findIndex((c) => c.oid === d.myReviewOid);
+  return at === -1 ? d.commits.length : at;
+}
+
+/** A comment's first readable line, without its Markdown marks. */
+export function gist(markdown: string): string {
+  const text = markdown.replace(/<!--[\s\S]*?-->|```[\s\S]*?```|<[^>]+>/g, "");
+  const lines = text.split("\n").map((l) => l.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/^[\s>#*-]+|\*\*|`/g, "").trim());
+  return lines.find(Boolean) ?? (markdown.includes("```") ? "Suggested code" : "");
+}
+
+/** Something a PR waits for, in plain words. */
+export interface Move {
+  /** The same across reloads. */
+  id: string;
+  kind: "branch" | "check" | "thread" | "review" | "commits" | "draft" | "merge";
+  tone: PrStep["tone"];
+  text: string;
+  /** The file and line of a comment. */
+  where?: string;
+  detail?: string;
+  /** Who makes it, when that is not you. */
+  who?: string;
+  go?: { tab: "checks" | "files" | "commits" } | { thread: string } | { pr: number };
+}
+
+/** What an open PR waits for: from you, and from everyone else. */
+export function nextMoves(d: PrDetail): { yours: Move[]; others: Move[] } {
+  const moves = { yours: [] as Move[], others: [] as Move[] };
+  if (d.state !== "OPEN") return moves;
+  const { viewer, author } = d;
+  const add = (who: string, what: string, move: Omit<Move, "text" | "who">) => {
+    if (who === viewer) moves.yours.push({ ...move, text: what[0].toUpperCase() + what.slice(1) });
+    else moves.others.push({ ...move, text: `${who} to ${what}`, who });
+  };
+  const name = (login: string) => (login === viewer ? "you" : login);
+  const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+
+  if (canMerge(d)) add(author, "merge it", { id: "merge", kind: "merge", tone: "good", detail: "Everything it needs is done." });
+  if (d.conflicts) add(author, `fix the conflicts with ${d.baseRefName}`, { id: "conflicts", kind: "branch", tone: "bad" });
+  const checks = decidingChecks(d.checks);
+  for (const c of checks.filter((c) => c.status === "failing")) {
+    add(author, `fix ${c.name}`, { id: `check:${c.workflow}/${c.name}`, kind: "check", tone: "bad", detail: c.annotations[0]?.message, go: { tab: "checks" } });
+  }
+  for (const t of d.threads.filter((t) => !t.isResolved && !t.isPending)) {
+    const last = t.comments.at(-1);
+    if (!last) continue;
+    // The one the author talks to: whoever else spoke last, or nobody when these are the author's own notes.
+    const partner = t.comments.filter((c) => c.author !== author).at(-1)?.author;
+    const move = {
+      id: `thread:${t.id}`,
+      kind: "thread" as const,
+      where: `${t.path.split("/").at(-1)}${t.line ? `:${t.line}` : ""}`,
+      detail: gist(last.body),
+      go: t.id ? { thread: t.id } : undefined,
+    };
+    if (t.awaitingReply && partner) add(author, `answer ${name(partner)}`, { ...move, tone: "warn" });
+    else if (partner) add(partner, `read ${author === viewer ? "your" : `${author}'s`} answer`, { ...move, tone: partner === viewer ? "warn" : "neutral" });
+    else add(author, "resolve a note", { ...move, tone: "neutral" });
+  }
+  if (d.pendingReviewId) {
+    const drafts = d.threads.filter((t) => t.isPending).length;
+    add(viewer, "finish your review", { id: "pending", kind: "review", tone: "warn", detail: drafts > 0 ? `${count(drafts, "comment")} not sent yet` : undefined, go: { tab: "files" } });
+  }
+  const fresh = author === viewer ? 0 : commitsSinceReview(d);
+  if (fresh > 0) add(viewer, `look at ${count(fresh, "new commit")}`, { id: "commits", kind: "commits", tone: "warn", detail: "Pushed since your review", go: { tab: "commits" } });
+  for (const r of d.reviewers) {
+    if (r.state === "REQUESTED") add(r.name, "review it", { id: `review:${r.name}`, kind: "review", tone: "warn", go: r.name === viewer ? { tab: "files" } : undefined });
+    // Yours is the "new commits" line above, once there is something new to look at.
+    else if (r.state === "CHANGES_REQUESTED" && r.name !== viewer) add(r.name, "review it again", { id: `review:${r.name}`, kind: "review", tone: "warn", detail: "Asked for changes" });
+  }
+  if (d.isDraft) add(author, "mark it ready for review", { id: "draft", kind: "draft", tone: "neutral" });
+  if (d.behind) add(author, `update the branch with ${d.baseRefName}`, { id: "behind", kind: "branch", tone: "warn" });
+  const running = checks.filter((c) => c.status === "pending").length;
+  if (running > 0) add(count(running, "check"), "finish", { id: "running", kind: "check", tone: "warn", go: { tab: "checks" } });
+  if (d.stackedOn) add(`#${d.stackedOn.number}`, "merge first", { id: "stack", kind: "merge", tone: "neutral", detail: d.stackedOn.title, go: { pr: d.stackedOn.number } });
+  return moves;
+}
+
+/** One step of a PR's story. A review holds the line comments it was sent with; commits in a row are one step. */
+export type StoryStep = { id: string; at: string; author: string; avatarUrl: string | null } & (
+  | { kind: "comment"; entry: TimelineEntry }
+  | { kind: "review"; entry?: TimelineEntry; threads: Thread[] }
+  | { kind: "commits"; commits: PrCommit[] }
+);
+
+/** What happened on a PR, oldest first: its commits, comments and reviews. The description is not part of it. */
+export function storyOf(d: Pick<PrDetail, "url" | "timeline" | "threads" | "commits">): StoryStep[] {
+  const from = (c: Comment) => ({ at: c.createdAt, author: c.author, avatarUrl: c.avatarUrl });
+  // Your unsent drafts are nobody's story yet.
+  const threads = d.threads.filter((t) => !t.isPending && t.comments.length > 0);
+  const reviews = new Set(d.timeline.filter((e) => e.reviewState).map((e) => e.url));
+  const steps: StoryStep[] = [
+    ...d.commits.map((c) => ({ id: c.oid, at: c.committedDate, author: c.author, avatarUrl: c.avatarUrl, kind: "commits" as const, commits: [c] })),
+    ...threads.filter((t) => !t.reviewUrl || !reviews.has(t.reviewUrl)).map((t) => ({ id: t.comments[0].url, ...from(t.comments[0]), kind: "review" as const, threads: [t] })),
+    ...d.timeline
+      .filter((e) => e.url !== d.url)
+      .map((entry) => ({ id: entry.url, ...from(entry), ...(entry.reviewState ? { kind: "review" as const, entry, threads: threads.filter((t) => t.reviewUrl === entry.url) } : { kind: "comment" as const, entry }) })),
+  ].sort((a, b) => a.at.localeCompare(b.at));
+  const story: StoryStep[] = [];
+  for (const step of steps) {
+    const last = story.at(-1);
+    if (last?.author === step.author && last.kind === "commits" && step.kind === "commits") {
+      last.commits.push(...step.commits);
+      last.at = step.at;
+    } else if (last?.author === step.author && last.kind === "review" && step.kind === "review" && !last.entry && !step.entry) {
+      last.threads.push(...step.threads);
+      last.at = step.at;
+    } else story.push(step);
+  }
+  return story;
+}
+
 /** The same blockers, from a loaded PR page, so its own Refresh updates them. */
 export function detailBlockersOf(d: PrDetail): string[] {
   const blockers = blockersOf({
@@ -492,6 +608,8 @@ export interface Thread {
   canToggleResolved: boolean;
   /** Last lines of the diff the thread is attached to. */
   diffHunk: string | null;
+  /** The review it was sent with. */
+  reviewUrl: string | null;
   comments: Comment[];
   /** Unresolved and the last word is not the PR author's. */
   awaitingReply: boolean;
@@ -623,6 +741,7 @@ interface RawComment {
   url: string;
   diffHunk?: string;
   state?: string;
+  pullRequestReview?: { url: string } | null;
 }
 export interface RawDetail {
   id?: string;
@@ -746,6 +865,7 @@ export function toDetail(raw: RawDetail, viewer = ""): PrDetail {
       resolvedBy: t.resolvedBy ? login(t.resolvedBy) : null,
       canToggleResolved: !!(t.isResolved ? t.viewerCanUnresolve : t.viewerCanResolve),
       diffHunk: hunk ? hunk.split("\n").slice(-8).join("\n") : null,
+      reviewUrl: t.comments.nodes[0]?.pullRequestReview?.url ?? null,
       comments,
       awaitingReply: !t.isResolved && comments.at(-1)?.author !== author,
     };
