@@ -479,6 +479,10 @@ export interface PrDetail {
   behind: boolean;
   /** GitHub would let you merge the base branch into it now. */
   canUpdateBranch: boolean;
+  /** GitHub will merge it by itself once its rules are met. */
+  autoMerge: boolean;
+  canEnableAutoMerge: boolean;
+  canDisableAutoMerge: boolean;
   /** Description first, then comments and reviews, oldest first. */
   timeline: TimelineEntry[];
   /** Unresolved first, in GitHub's order within each group. */
@@ -517,6 +521,9 @@ export interface RawDetail {
   changedFiles?: number;
   mergeStateStatus?: string;
   viewerCanUpdateBranch?: boolean;
+  viewerCanEnableAutoMerge?: boolean;
+  viewerCanDisableAutoMerge?: boolean;
+  autoMergeRequest?: { mergeMethod: string } | null;
   additions?: number;
   deletions?: number;
   baseRef?: { associatedPullRequests: { nodes: StackRef[] } } | null;
@@ -679,6 +686,9 @@ export function toDetail(raw: RawDetail, viewer = ""): PrDetail {
     conflicts: raw.mergeable === "CONFLICTING",
     behind: raw.mergeStateStatus === "BEHIND",
     canUpdateBranch: raw.viewerCanUpdateBranch ?? false,
+    autoMerge: raw.autoMergeRequest != null,
+    canEnableAutoMerge: raw.viewerCanEnableAutoMerge ?? false,
+    canDisableAutoMerge: raw.viewerCanDisableAutoMerge ?? false,
     timeline,
     // Array sort is stable, so GitHub's order survives within each group.
     threads: threads.sort((a, b) => Number(a.isResolved) - Number(b.isResolved)),

@@ -1964,20 +1964,51 @@ function MethodPicker({ methods, value, onChange, disabled }: { methods: MergeMe
   );
 }
 
+/** Shown while GitHub is set to merge the PR by itself. */
+function AutoMergeStatus({ detail, onDone }: { detail: PrDetail; onDone: () => void }) {
+  const rpc = useRpc<typeof rpcContract>();
+  const [busy, setBusy] = useState(false);
+  if (detail.state !== "OPEN" || !detail.autoMerge) return null;
+  const cancel = async () => {
+    setBusy(true);
+    try {
+      await rpc.call("pr_auto_merge_cancel", { prId: detail.id });
+      toast.success("GitHub will no longer merge it by itself");
+      onDone();
+    } catch (cause) {
+      toast.error(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <Pill tone="good">Merges when ready</Pill>
+      {detail.canDisableAutoMerge ? (
+        <Button size="sm" variant="ghost" disabled={busy} onClick={() => void cancel()}>
+          {busy ? "Cancelling…" : "Cancel auto-merge"}
+        </Button>
+      ) : null}
+    </>
+  );
+}
+
 /** Merge once every required check is green (every check when none is required), with a confirm step; merges the head commit those checks ran on. */
 function MergeButton({ detail, onDone }: { detail: PrDetail; onDone: () => void }) {
   const rpc = useRpc<typeof rpcContract>();
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const { method, choose } = useMergeMethod(detail);
-  if (!canMerge(detail)) return null;
+  // Not ready yet: offer to let GitHub merge it later instead.
+  const later = !canMerge(detail);
+  if (later && (detail.state !== "OPEN" || detail.autoMerge || !detail.canEnableAutoMerge || !detail.headOid)) return null;
   const label = MERGE_LABEL[method];
   const optional = detail.checks.filter((c) => c.status === "failing" || c.status === "pending").length;
   const run = async () => {
     setBusy(true);
     try {
-      await rpc.call("pr_merge", { prId: detail.id, headOid: detail.headOid, method });
-      toast.success("Pull request merged");
+      await rpc.call(later ? "pr_auto_merge" : "pr_merge", { prId: detail.id, headOid: detail.headOid, method });
+      toast.success(later ? "GitHub will merge it when it's ready" : "Pull request merged");
       onDone();
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : String(cause));
@@ -1988,7 +2019,9 @@ function MergeButton({ detail, onDone }: { detail: PrDetail; onDone: () => void 
   };
   return confirming ? (
     <>
-      {optional > 0 ? (
+      {later ? (
+        <span className="text-xs text-muted-foreground">Waits for required checks and reviews</span>
+      ) : optional > 0 ? (
         <span className="text-xs text-warning-text">
           {optional} optional check{optional === 1 ? " has" : "s have"} not passed
         </span>
@@ -1998,13 +2031,13 @@ function MergeButton({ detail, onDone }: { detail: PrDetail; onDone: () => void 
       </Button>
       <MethodPicker methods={detail.mergeMethods} value={method} onChange={choose} disabled={busy} />
       <Button size="sm" disabled={busy} onClick={() => void run()}>
-        {busy ? "Merging…" : `Confirm ${label.toLowerCase()}`}
+        {later ? (busy ? "Turning on…" : `${label} when ready`) : busy ? "Merging…" : `Confirm ${label.toLowerCase()}`}
       </Button>
     </>
   ) : (
-    <Button size="sm" onClick={() => setConfirming(true)}>
+    <Button size="sm" variant={later ? "outline" : "default"} onClick={() => setConfirming(true)}>
       <Icon name="GitMerge" className="size-3.5" />
-      {label}
+      {later ? "Merge when ready" : label}
     </Button>
   );
 }
@@ -2568,7 +2601,7 @@ export function PrDetailView({
               </Button>
             </span>
           ) : null}
-          <div className="ml-auto flex items-center gap-1">
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-1">
             {detail && detail.viewer === detail.author ? (
               <DraftButton
                 prId={detail.id}
@@ -2581,8 +2614,11 @@ export function PrDetailView({
               />
             ) : null}
             {detail ? <UpdateBranchButton detail={detail} onDone={loadSoon} /> : null}
+            {detail ? <AutoMergeStatus detail={detail} onDone={load} /> : null}
             {detail ? (
               <MergeButton
+                // A PR that turns ready mid-confirm starts over, so one click never means the other action.
+                key={canMerge(detail) ? "now" : "later"}
                 detail={detail}
                 onDone={() => {
                   load();

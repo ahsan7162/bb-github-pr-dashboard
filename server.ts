@@ -52,6 +52,8 @@ import {
   READY_PR_MUTATION,
   MERGE_PR_MUTATION,
   REOPEN_PR_MUTATION,
+  DISABLE_AUTO_MERGE_MUTATION,
+  ENABLE_AUTO_MERGE_MUTATION,
   UPDATE_BRANCH_MUTATION,
   updatePrMutation,
   REVIEW_DISCARD_MUTATION,
@@ -136,6 +138,9 @@ const detailSchema = z.object({
   conflicts: z.boolean(),
   behind: z.boolean(),
   canUpdateBranch: z.boolean(),
+  autoMerge: z.boolean(),
+  canEnableAutoMerge: z.boolean(),
+  canDisableAutoMerge: z.boolean(),
   timeline: z.array(commentSchema.extend({ reviewState: z.string().nullable() })),
   commits: z.array(
     z.object({
@@ -358,6 +363,14 @@ export const rpcContract = defineRpcContract({
       .strict(),
     output: z.object({ state: z.string() }),
   },
+  /** Tells GitHub to merge by itself once its rules are met; refused if someone pushed since the page loaded. */
+  pr_auto_merge: {
+    input: z
+      .object({ prId: nodeId, headOid: z.string().regex(/^[0-9a-f]{40}$/, "Expected a commit id"), method: z.enum(["MERGE", "SQUASH", "REBASE"]) })
+      .strict(),
+    output: z.object({ ok: z.literal(true) }),
+  },
+  pr_auto_merge_cancel: { input: z.object({ prId: nodeId }).strict(), output: z.object({ ok: z.literal(true) }) },
   /** Merges the base branch into the PR's; refused if someone pushed since the page loaded. */
   pr_update_branch: {
     input: z.object({ prId: nodeId, headOid: z.string().regex(/^[0-9a-f]{40}$/, "Expected a commit id") }).strict(),
@@ -888,6 +901,14 @@ export default async function plugin(bb: BbPluginApi) {
       const pr = data.mergePullRequest?.pullRequest;
       if (!pr) throw new Error("GitHub did not merge the pull request");
       return { state: pr.state };
+    },
+    pr_auto_merge: async ({ prId, headOid, method }) => {
+      await graphql(ENABLE_AUTO_MERGE_MUTATION, { prId, headOid, method }, { mutation: true });
+      return { ok: true as const };
+    },
+    pr_auto_merge_cancel: async ({ prId }) => {
+      await graphql(DISABLE_AUTO_MERGE_MUTATION, { prId }, { mutation: true });
+      return { ok: true as const };
     },
     pr_update_branch: async ({ prId, headOid }) => {
       await graphql(UPDATE_BRANCH_MUTATION, { prId, headOid }, { mutation: true });

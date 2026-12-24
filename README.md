@@ -87,6 +87,8 @@ beside the title edits it, when GitHub lets you. **Previous** and **Next** step 
   waits on, and **Show in diff** to jump to its line.
 - On your own pull request, mark a draft **Ready for review** or **Convert to draft**; **close** an open pull
   request (with a confirm step) or **reopen** a closed one.
+- **Merge when ready** tells GitHub to merge a blocked pull request once its rules are met (with a confirm step), in
+  repos that allow auto-merge; you can cancel it.
 - **Update branch** merges the base branch into the pull request's (with a confirm step), when GitHub allows it.
 - **Re-run failed jobs** on the Checks tab restarts the failed GitHub Actions jobs.
 - Once every required check is green (every check when none is required) and no review is missing or asks for
