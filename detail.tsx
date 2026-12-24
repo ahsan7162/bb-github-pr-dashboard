@@ -2166,20 +2166,36 @@ function ReviewerChip({ reviewer }: { reviewer: Reviewer }) {
 
 /** A branch name that copies itself on click. */
 function BranchName({ name }: { name: string }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 1_500);
+    return () => clearTimeout(timer);
+  }, [copied]);
   return (
     <button
       type="button"
-      aria-label={`Copy branch ${name}`}
+      aria-label={copied ? `Copied ${name}` : `Copy branch ${name}`}
       onClick={() =>
         navigator.clipboard.writeText(name).then(
-          () => toast.success(`Copied ${name}`),
+          () => setCopied(true),
           () => toast.error("Could not copy the branch name"),
         )
       }
       className="group/branch inline-flex max-w-[16rem] items-center gap-1 rounded-[var(--prd-radius-control)] px-1 font-mono transition-colors duration-[var(--prd-hover)] hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
       <span className="truncate">{name}</span>
-      <Icon name="Copy" className="size-3 shrink-0 opacity-0 transition-opacity group-hover/branch:opacity-100 group-focus-visible/branch:opacity-100" aria-hidden />
+      <span role="status" className="sr-only">
+        {copied ? "Copied" : ""}
+      </span>
+      <Icon
+        name={copied ? "Check" : "Copy"}
+        className={cn(
+          "size-3 shrink-0 transition-opacity",
+          copied ? "text-success" : "opacity-0 group-hover/branch:opacity-100 group-focus-visible/branch:opacity-100",
+        )}
+        aria-hidden
+      />
     </button>
   );
 }
