@@ -145,12 +145,26 @@ interface ComposerAction {
   onSubmit: (body: string) => Promise<void>;
 }
 
+const draftStorageKey = (key: string) => `bb-github-pr-dashboard:draft:${key}`;
+
+/** Hands one place's unsent text to another, unless there is already text there. */
+function moveDraft(from: string, to: string) {
+  try {
+    const text = localStorage.getItem(draftStorageKey(from));
+    if (from === to || !text || localStorage.getItem(draftStorageKey(to))) return;
+    localStorage.setItem(draftStorageKey(to), text);
+    localStorage.removeItem(draftStorageKey(from));
+  } catch {
+    // storage can be unavailable; there is then nothing to move
+  }
+}
+
 /**
  * Unsent text, kept on this computer until you send or cancel it.
  * shortcut: drafts you never come back to stay in localStorage; expire them if they ever add up.
  */
 function useDraft(key: string): [string, (text: string) => void] {
-  const storageKey = `bb-github-pr-dashboard:draft:${key}`;
+  const storageKey = draftStorageKey(key);
   const [draft, setDraft] = useState(() => {
     try {
       return localStorage.getItem(storageKey) ?? "";
@@ -614,6 +628,20 @@ class DiffBoundary extends Component<{ children: ReactNode; url: string }, { fai
   }
 }
 
+/** The lines a comment box is open on, and the commit they were picked on: a push can renumber them while you write. */
+type PickedRange = CommentRange & { headOid: string | null };
+
+const lineDraftKey = (prId: string, path: string, r: CommentRange) =>
+  `line:${prId}:${path}:${r.start?.side ?? ""}${r.start?.line ?? ""}-${r.side}${r.line}`;
+
+/** The same lines, as the diff viewer names them. */
+const viewerSelection = (r: CommentRange) => ({
+  start: r.start?.line ?? r.line,
+  side: toViewerSide(r.start?.side ?? r.side),
+  end: r.line,
+  endSide: toViewerSide(r.side),
+});
+
 /** What an annotation under one line carries: the threads anchored there, and whether the comment box is open. */
 interface LineNote {
   threadIds: string[];
@@ -642,7 +670,7 @@ function FileDiff({
 }) {
   const rpc = useRpc<typeof rpcContract>();
   const [open, setOpen] = useState(defaultOpen);
-  const [range, setRange] = useState<CommentRange | null>(null);
+  const [range, setRange] = useState<PickedRange | null>(null);
   const rows = useMemo(() => (file.patch ? parsePatch(file.patch) : []), [file.patch]);
   const fileThreads = useMemo(
     () => review.threads.filter((t) => t.path === file.path && (t.isPending || !t.isOutdated)),
@@ -676,11 +704,29 @@ function FileDiff({
     (selection: SelectedLineRange | null) => {
       if (!selection) return;
       const next = rangeFromSelection(rows, selection);
-      if (next) setRange(next);
-      else toast.error("A comment can only cover lines inside one hunk of the diff.");
+      if (!next) return void toast.error("A comment can only cover lines inside one hunk of the diff.");
+      if (closedDraft.current) {
+        moveDraft(closedDraft.current, lineDraftKey(review.prId, file.path, next));
+        closedDraft.current = null;
+      }
+      setRange({ ...next, headOid: review.headOid });
     },
-    [rows],
+    [rows, review.prId, review.headOid, file.path],
   );
+  // A push changed this file while a comment box was open. A new comment still goes to the commit you picked it on;
+  // a pending review takes no commit, and a line that left the diff has nowhere to show its box, so those close.
+  const closedDraft = useRef<string | null>(null);
+  const patch = useRef(file.patch);
+  useEffect(() => {
+    if (patch.current === file.patch) return;
+    patch.current = file.patch;
+    if (!range || (!review.pendingReviewId && rangeFromSelection(rows, viewerSelection(range)))) return;
+    closedDraft.current = lineDraftKey(review.prId, file.path, range);
+    setRange(null);
+    toast.warning(`${file.path.split("/").pop()} changed while you were writing`, {
+      description: "Pick the line again; your text moves there.",
+    });
+  }, [file.patch]); // only when the diff itself changes
   // The viewer rebuilds the whole diff when it gets a new options object, so keep one while nothing in it changes.
   const options = useMemo(
     () => ({
@@ -697,11 +743,11 @@ function FileDiff({
     }),
     [view, codeTheme.name, codeTheme.mode, pick],
   );
-  const save = (target: CommentRange, mode: "review" | "single") => async (body: string) => {
+  const save = (target: PickedRange, mode: "review" | "single") => async (body: string) => {
     const result = await rpc.call("pr_line_comment", {
       prId: review.prId,
       reviewId: review.pendingReviewId,
-      headOid: review.headOid,
+      headOid: target.headOid,
       path: file.path,
       side: target.side,
       line: target.line,
@@ -762,7 +808,7 @@ function FileDiff({
           <div className="border-y border-border bg-muted/30 p-4">
             <Composer
               key={`${range.start?.side}${range.start?.line}-${range.side}${range.line}`}
-              draftKey={`line:${review.prId}:${file.path}:${range.start?.side ?? ""}${range.start?.line ?? ""}-${range.side}${range.line}`}
+              draftKey={lineDraftKey(review.prId, file.path, range)}
               label={`Comment on ${file.path} ${rangeText(range)}`}
               placeholder={
                 range.start
@@ -826,16 +872,7 @@ function FileDiff({
             <PatchDiff<LineNote>
               patch={fullPatch(file)}
               options={options}
-              selectedLines={
-                range
-                  ? {
-                      start: range.start?.line ?? range.line,
-                      side: toViewerSide(range.start?.side ?? range.side),
-                      end: range.line,
-                      endSide: toViewerSide(range.side),
-                    }
-                  : null
-              }
+              selectedLines={range ? viewerSelection(range) : null}
               lineAnnotations={notes}
               renderAnnotation={renderNote}
             />
