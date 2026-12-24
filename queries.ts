@@ -46,14 +46,15 @@ const TABS: Record<ListTab, { q: string; first: number; details?: string }> = {
 };
 export const LIST_TABS = Object.keys(TABS) as ListTab[];
 
-/** One tab's PRs, and only the count of every other tab (for the tab badges), in one request. */
+/** One tab's PRs, only the count of every other tab (for the tab badges), and the PRs that ask you by name, not a team, in one request. */
 export function listQuery(tab: ListTab): string {
   const searches = LIST_TABS.map((t) =>
     t === tab
       ? `${t}: search(query: "${TABS[t].q}", type: ISSUE, first: ${TABS[t].first}) { issueCount nodes { ... on PullRequest { ${BASE} } } }`
       : `${t}: search(query: "${TABS[t].q}", type: ISSUE, first: 1) { issueCount }`,
   );
-  return `query {\n  ${searches.join("\n  ")}\n}`;
+  const askedYou = `askedYou: search(query: "${OPEN_PRS} user-review-requested:@me", type: ISSUE, first: 50) { nodes { ... on PullRequest { id url } } }`;
+  return `query {\n  ${[...searches, askedYou].join("\n  ")}\n}`;
 }
 
 /** PRs per detailsQuery: all 50 in one query runs past GitHub's limit of about 10s and comes back as a 502. */

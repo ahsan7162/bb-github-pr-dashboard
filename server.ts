@@ -247,6 +247,8 @@ export const rpcContract = defineRpcContract({
         merged: z.number(),
         closed: z.number(),
       }),
+      /** Ids of the open PRs that ask for your review by name, not through a team. */
+      askedYou: z.array(z.string()),
       fetchedAt: z.string(),
     }),
   },
@@ -630,7 +632,9 @@ export default async function plugin(bb: BbPluginApi) {
 
   bb.rpc.register(rpcContract, {
     prs_list: async ({ tab }) => {
-      const data = await graphql<Record<(typeof LIST_TABS)[number], RawSearch>>(listQuery(tab));
+      const data = await graphql<
+        Record<(typeof LIST_TABS)[number], RawSearch> & { askedYou: { nodes: SearchNodes<{ id: string; url: string }> } }
+      >(listQuery(tab));
       const count = (t: (typeof LIST_TABS)[number]) => data[t].issueCount;
       let search = data[tab];
       const query = detailsQuery(tab);
@@ -651,6 +655,7 @@ export default async function plugin(bb: BbPluginApi) {
           merged: count("merged"),
           closed: count("closed"),
         },
+        askedYou: foundPrs(data.askedYou.nodes).map((n) => n.id),
         fetchedAt: new Date().toISOString(),
       };
     },

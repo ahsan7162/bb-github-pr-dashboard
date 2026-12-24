@@ -44,6 +44,7 @@ const EMPTY: Record<Tab, string> = {
 // it), so the last result shows at once while a refresh runs.
 let cachedLists: Partial<Record<Tab, PrList>> = {};
 let cachedCounts: Record<Tab, number> | null = null;
+let cachedAskedYou: string[] = [];
 let cachedAt: string | null = null;
 let lastTab: Tab = "open";
 let lastQuery = "";
@@ -125,6 +126,7 @@ function usePrs(tab: Tab) {
   const rpc = useRpc<typeof rpcContract>();
   const [lists, setLists] = useState(cachedLists);
   const [counts, setCounts] = useState(cachedCounts);
+  const [askedYou, setAskedYou] = useState(cachedAskedYou);
   const [fetchedAt, setFetchedAt] = useState(cachedAt);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -137,9 +139,11 @@ function usePrs(tab: Tab) {
           (r) => {
             cachedLists = forgetOthers ? { [t]: r.list } : { ...cachedLists, [t]: r.list };
             cachedCounts = r.counts;
+            cachedAskedYou = r.askedYou;
             cachedAt = r.fetchedAt;
             setLists(cachedLists);
             setCounts(r.counts);
+            setAskedYou(r.askedYou);
             setFetchedAt(r.fetchedAt);
             setError(null);
           },
@@ -157,6 +161,7 @@ function usePrs(tab: Tab) {
   return {
     lists,
     counts,
+    askedYou,
     fetchedAt,
     error,
     loading,
@@ -200,7 +205,7 @@ function Verdict({ review }: { review: NonNullable<Pr["myReview"]> }) {
   );
 }
 
-function PrRow({ pr, onOpen, showAuthor }: { pr: Pr; onOpen: () => void; showAuthor: boolean }) {
+function PrRow({ pr, askedYou, onOpen, showAuthor }: { pr: Pr; askedYou: boolean; onOpen: () => void; showAuthor: boolean }) {
   const state = prState(pr);
   const isOpen = state.label === "Open" || state.label === "Draft";
   const ci = isOpen ? CI[pr.ci] : null;
@@ -227,6 +232,7 @@ function PrRow({ pr, onOpen, showAuthor }: { pr: Pr; onOpen: () => void; showAut
           </span>
           {isOpen ? (
             <span className="flex flex-wrap gap-2">
+              {askedYou ? <Pill tone="warn">Asked you</Pill> : null}
               {pr.myReview ? <Verdict review={pr.myReview} /> : null}
               {blocking ? (
                 <Pill tone={blocking.tone} icon={blocking.icon}>
@@ -383,7 +389,7 @@ function RepoRows({ children }: { children: ReactNode }) {
 }
 
 function ListView({
-  prs: { lists, counts, fetchedAt, error, loading, refetch },
+  prs: { lists, counts, askedYou, fetchedAt, error, loading, refetch },
   tab,
   setTab,
   onOpen,
@@ -486,7 +492,8 @@ function ListView({
               label: "Review requested",
               icon: "Eye",
               count: counts?.review,
-              countTone: counts && counts.review > 0 ? "warn" : "neutral",
+              // Amber only when someone asked for you by name; team requests are nearly always there.
+              countTone: askedYou.length > 0 ? "warn" : "neutral",
             },
             {
               id: "reviewed",
@@ -661,6 +668,7 @@ function ListView({
                         <PrRow
                           key={pr.id}
                           pr={pr}
+                          askedYou={askedYou.includes(pr.id)}
                           onOpen={() => onOpen(pr)}
                           showAuthor={tab === "review" || tab === "reviewed" || tab === "assigned"}
                         />
@@ -714,6 +722,7 @@ function parseRoute(subPath: string): { repo: string; number: number } | null {
 function forgetLoaded() {
   cachedLists = {};
   cachedCounts = null;
+  cachedAskedYou = [];
   cachedAt = null;
   for (const k of Object.keys(cachedHistory) as HistoryTab[]) delete cachedHistory[k];
   listOrder = [];

@@ -2,6 +2,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { canMerge, detailBlockersOf, jiraHref, jiraPrefixes, jiraSite, linkJira, findingsPrompt, fixSubjects, subjectKey, projectFor, linkCandidates, nextCheckMinutes, agentTarget, canSubmitReview, checkOf, filesHeadOid, fixPrompt, repoOfRemote, matchesSearch, commentRange, commentTarget, fullPatch, prFromUrl, rangeFromSelection, diffWatch, latestChecks, parsePatch, pushText, reviewEvents, stackOf, threadStatus, toDetail, toFiles, toList, toPr, toWatched, withDetails, type AgentThread, type RawDetail, type RawPr, type RawWatchPr, type Thread, type Watched } from "./prs.ts";
+import { detailsQuery, LIST_TABS, listQuery } from "./queries.ts";
+
+test("every tab's request also asks which PRs name you; only open tabs load details", () => {
+  for (const tab of LIST_TABS) assert.match(listQuery(tab), /askedYou: search\(query: "[^"]* user-review-requested:@me"/);
+  assert.deepEqual(LIST_TABS.filter((tab) => detailsQuery(tab) === null), ["merged", "closed"]);
+});
 
 const base: RawPr = {
   id: "PR_1",
