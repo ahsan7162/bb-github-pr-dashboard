@@ -2614,6 +2614,10 @@ export function PrDetailView({
   // The stack line below the title already says "Stacked on #N", with a link.
   const blockers = (detail ? detailBlockersOf(detail) : (summary?.blockers ?? [])).filter((b) => !b.startsWith("Stacked on"));
   const activeTab = tab ?? (detail ? firstTab(detail) : "checks");
+  // Chosen once, when the PR first shows: a timed reload must not move you to another tab, or drop an open edit.
+  useEffect(() => {
+    if (detail && tab === null) setTab(firstTab(detail));
+  }, [detail, tab]);
   useSeeAlerts(repo, number);
   const { files, filesOid, error: filesError, retry: retryFiles, setViewed } = usePrFiles(repo, number, detail?.headOid, activeTab === "files");
   const failing = detail?.checks.filter((c) => c.status === "failing").length ?? 0;
