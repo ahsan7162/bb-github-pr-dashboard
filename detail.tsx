@@ -41,7 +41,7 @@ import {
   Skeleton,
   Spine,
   TONE_TEXT,
-  ago,
+  Ago,
   blockerTone,
   motionMs,
   prState,
@@ -1056,7 +1056,7 @@ function CommentBlock({ comment, onDeleted, children }: { comment: Comment; onDe
           <span className="font-semibold">{comment.author}</span>
           {children}
           <UrlLink href={comment.url} className="text-muted-foreground hover:underline">
-            {ago(comment.createdAt)}
+            <Ago iso={comment.createdAt} />
           </UrlLink>
           {onDeleted ? <DeleteComment comment={comment} kind="review" onDeleted={onDeleted} /> : null}
         </div>
@@ -1406,7 +1406,7 @@ function ConversationTab({
             <span className="font-semibold">{description.author}</span>
             <span className="text-muted-foreground">opened this pull request</span>
             <UrlLink href={description.url} className="text-muted-foreground hover:underline">
-              {ago(description.createdAt)}
+              <Ago iso={description.createdAt} />
             </UrlLink>
             {canEdit && subjectId ? (
               <span className="ml-auto">
@@ -1479,7 +1479,7 @@ function Timeline({ timeline, onDeleted }: { timeline: TimelineEntry[]; onDelete
                   <span className="text-muted-foreground">commented</span>
                 )}
                 <UrlLink href={entry.url} className="text-muted-foreground hover:underline">
-                  {ago(entry.createdAt)}
+                  <Ago iso={entry.createdAt} />
                 </UrlLink>
                 {review ? null : <DeleteComment comment={entry} kind="issue" onDeleted={onDeleted} />}
               </div>
@@ -1523,7 +1523,7 @@ function CommitsTab({ commits, total, prUrl, myReviewOid }: { commits: PrCommit[
                   {c.headline}
                 </p>
                 <p className="text-xs text-muted-foreground">
-                  {c.author} committed {ago(c.committedDate)}
+                  {c.author} committed <Ago iso={c.committedDate} />
                 </p>
               </div>
               {c.ci ? (
@@ -1796,7 +1796,7 @@ function LinkToThread({ pr, onClose }: { pr: PrDetail; onClose: () => void }) {
                     <span className="block truncate text-sm">{t.title}</span>
                     {t.project ? <span className="block truncate text-xs text-muted-foreground">{t.project}</span> : null}
                   </span>
-                  <span className="shrink-0 text-xs text-muted-foreground">{ago(new Date(t.updatedAt).toISOString())}</span>
+                  <span className="shrink-0 text-xs text-muted-foreground"><Ago iso={new Date(t.updatedAt).toISOString()} /></span>
                 </button>
               </li>
             ))}

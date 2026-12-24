@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { useBbNavigate, useRealtime, useRpc, useSettings, type ExperimentalBadge } from "@get-bb/plugin-sdk/app";
 import type { rpcContract } from "./server";
 import { ALERTS_NEW, ALERTS_SEEN, type Alert } from "./prs";
-import { ago } from "./parts";
+import { Ago } from "./parts";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
@@ -133,7 +133,7 @@ export function AlertsStrip() {
                 <span className="block truncate text-sm font-medium">{a.headline}</span>
                 <span className="block truncate text-xs text-muted-foreground">{a.detail}</span>
               </span>
-              <span className="shrink-0 text-xs text-muted-foreground">{ago(a.at)}</span>
+              <span className="shrink-0 text-xs text-muted-foreground"><Ago iso={a.at} /></span>
             </button>
           </li>
         ))}

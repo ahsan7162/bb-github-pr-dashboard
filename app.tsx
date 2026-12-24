@@ -16,7 +16,7 @@ import {
   Segmented,
   Skeleton,
   TONE_TEXT,
-  ago,
+  Ago,
   blockerTone,
   prState,
   Spine,
@@ -213,10 +213,10 @@ function PrRow({ pr, askedYou, onOpen, showAuthor }: { pr: Pr; askedYou: boolean
   const blocking = ci && pr.ci !== "passing" ? ci : null;
   const pills = pr.blockers.filter((b) => !b.startsWith("CI "));
   const when = pr.mergedAt
-    ? `merged ${ago(pr.mergedAt)}`
+    ? <>merged <Ago iso={pr.mergedAt} /></>
     : pr.closedAt
-      ? `closed ${ago(pr.closedAt)}`
-      : `updated ${ago(pr.updatedAt)}`;
+      ? <>closed <Ago iso={pr.closedAt} /></>
+      : <>updated <Ago iso={pr.updatedAt} /></>;
   return (
     <li className="group relative flex items-start gap-1 transition-[transform,background-color] duration-[var(--prd-hover)] ease-[var(--prd-ease-out)] hover:-translate-y-px hover:bg-muted/40 active:translate-y-0 active:bg-muted/60">
       <Spine tone={rowTone(pr, isOpen)} />
@@ -510,7 +510,7 @@ function ListView({
         />
         <div className="ml-auto flex items-center gap-1">
           {fetchedAt ? (
-            <span className="hidden text-xs text-muted-foreground sm:inline">Updated {ago(fetchedAt)}</span>
+            <span className="hidden text-xs text-muted-foreground sm:inline">Updated <Ago iso={fetchedAt} /></span>
           ) : null}
           <AccountPicker />
           <UrlLink

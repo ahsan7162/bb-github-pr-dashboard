@@ -1,16 +1,32 @@
 // Presentational pieces shared by the list (app.tsx) and detail.tsx.
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
 
-export function ago(iso: string): string {
+function ago(iso: string): string {
   const minutes = Math.round((Date.now() - Date.parse(iso)) / 60_000);
   if (minutes < 1) return "just now";
   if (minutes < 60) return `${minutes}m ago`;
   const hours = Math.round(minutes / 60);
   if (hours < 48) return `${hours}h ago`;
   return `${Math.round(hours / 24)}d ago`;
+}
+
+/** Calls back every minute, so times keep up while the page is open. */
+const everyMinute = (tick: () => void) => {
+  const timer = setInterval(tick, 60_000);
+  return () => clearInterval(timer);
+};
+
+/** "5m ago", kept current; hover shows the exact time. */
+export function Ago({ iso }: { iso: string }) {
+  const text = useSyncExternalStore(everyMinute, () => ago(iso));
+  return (
+    <time dateTime={iso} title={new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}>
+      {text}
+    </time>
+  );
 }
 
 export type Tone = "bad" | "warn" | "good" | "merged" | "neutral";
