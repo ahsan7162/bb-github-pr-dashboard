@@ -24,6 +24,7 @@ import {
   diffWatch,
   filesHeadOid,
   foundPrs,
+  nextCheckMinutes,
   pushText,
   toDetail,
   toFiles,
@@ -195,7 +196,12 @@ const alertSchema = z.object({
   at: z.string(),
   seen: z.boolean(),
 });
-const alertsSchema = z.object({ alerts: z.array(alertSchema), unread: z.number() });
+const alertsSchema = z.object({
+  alerts: z.array(alertSchema),
+  unread: z.number(),
+  /** Why checks are failing, while they are; null when alerts work. */
+  paused: z.string().nullable(),
+});
 
 const prRef = z
   .object({
@@ -533,10 +539,17 @@ export default async function plugin(bb: BbPluginApi) {
     return body.data;
   }
 
+  let paused: string | null = null;
+  function setPaused(next: string | null) {
+    if (next === paused) return;
+    paused = next;
+    bb.realtime.publish(ALERTS_NEW, { alerts: [] }); // open pages re-read alerts_list
+  }
+
   async function readAlerts(): Promise<Alert[]> {
     return (await bb.storage.kv.get<Alert[]>("alerts")) ?? [];
   }
-  const summary = (alerts: Alert[]) => ({ alerts, unread: alerts.filter((a) => !a.seen).length });
+  const summary = (alerts: Alert[]) => ({ alerts, unread: alerts.filter((a) => !a.seen).length, paused });
 
   // kv is the source of truth: a closed window catches up from it on next open.
   async function addAlerts(alerts: Alert[]): Promise<Alert[]> {
@@ -594,14 +607,22 @@ export default async function plugin(bb: BbPluginApi) {
 
   bb.background.service("watch", {
     async start(signal) {
+      let failures = 0;
       while (!signal.aborted) {
         try {
           await pollOnce();
+          failures = 0;
+          setPaused(null);
         } catch (cause) {
           // Logged, not thrown: a logged-out gh must not disable the plugin.
-          bb.log.warn(`PR watch skipped: ${cause instanceof Error ? cause.message : String(cause)}`);
+          const message = cause instanceof Error ? cause.message : String(cause);
+          bb.log.warn(`PR watch skipped: ${message}`);
+          // A sign-in problem needs you, so it shows at once and never slows the checks; anything else may be a blip.
+          const signIn = cause instanceof experimental_PluginRpcRefusal;
+          failures = signIn ? 0 : failures + 1;
+          if (signIn || failures > 1) setPaused(message);
         }
-        await sleep((await settings.get()).checkEveryMinutes * 60_000, signal);
+        await sleep(nextCheckMinutes((await settings.get()).checkEveryMinutes, failures) * 60_000, signal);
       }
     },
   });

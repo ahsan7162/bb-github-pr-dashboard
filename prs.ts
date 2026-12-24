@@ -790,6 +790,11 @@ export function diffWatch(
   return { alerts, next };
 }
 
+/** Minutes until the next check: your setting, doubled per failure in a row up to an hour. */
+export function nextCheckMinutes(every: number, failures: number): number {
+  return Math.max(every, Math.min(60, every * 2 ** failures));
+}
+
 /** One system notification for a whole check, so a busy poll does not send a burst. */
 export function pushText(alerts: Alert[]): { title: string; body: string } {
   if (alerts.length === 1) return { title: alerts[0]!.headline, body: alerts[0]!.detail };

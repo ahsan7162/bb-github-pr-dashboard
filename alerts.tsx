@@ -80,13 +80,15 @@ export function useAlertBadge(): ExperimentalBadge | null {
     : null;
 }
 
-/** What arrived since you last opened My PRs; opening the page marks it seen. */
+/** Why alerts stopped, while they have, and what arrived since you last opened My PRs; opening the page marks it seen. */
 export function AlertsStrip() {
   const rpc = useRpc<typeof rpcContract>();
   const open = useOpenAlert();
   const [shown, setShown] = useState<Alert[]>([]);
+  const [paused, setPaused] = useState<string | null>(null);
   const catchUp = useCallback(() => {
     rpc.call("alerts_list").then((r) => {
+      setPaused(r.paused);
       const unread = r.alerts.filter((a) => !a.seen);
       if (unread.length === 0) return;
       setShown((prev) => [...unread, ...prev.filter((p) => !unread.some((u) => u.id === p.id))]);
@@ -95,8 +97,18 @@ export function AlertsStrip() {
   }, [rpc]);
   useEffect(catchUp, [catchUp]);
   useRealtime(ALERTS_NEW, catchUp);
-  if (shown.length === 0) return null;
   return (
+    <>
+    {paused ? (
+      <div role="status" className="flex items-start gap-3 rounded-[var(--prd-radius-panel)] border border-border px-4 py-3 text-xs">
+        <Icon name="BellDot" className="size-3.5 shrink-0 text-warning-text" aria-hidden />
+        <span className="min-w-0">
+          <span className="block font-semibold">Alerts paused</span>
+          <span className="block break-words text-muted-foreground">{paused}</span>
+        </span>
+      </div>
+    ) : null}
+    {shown.length > 0 ? (
     <section aria-label="New alerts" className="overflow-hidden rounded-[var(--prd-radius-panel)] border border-border">
       <header className="flex items-center gap-2 border-b border-border px-4 py-3 text-xs">
         <Icon name="BellDot" className="size-3.5 text-destructive" aria-hidden />
@@ -127,6 +139,8 @@ export function AlertsStrip() {
         ))}
       </ul>
     </section>
+    ) : null}
+    </>
   );
 }
 

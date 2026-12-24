@@ -1,7 +1,7 @@
 // Run: node --test prs.test.ts   (Node 22.18+ strips the types itself)
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { canMerge, detailBlockersOf, jiraHref, jiraPrefixes, jiraSite, linkJira, findingsPrompt, fixSubjects, subjectKey, projectFor, linkCandidates, agentTarget, canSubmitReview, checkOf, filesHeadOid, fixPrompt, repoOfRemote, matchesSearch, commentRange, commentTarget, fullPatch, prFromUrl, rangeFromSelection, diffWatch, latestChecks, parsePatch, pushText, reviewEvents, stackOf, threadStatus, toDetail, toFiles, toList, toPr, toWatched, withDetails, type AgentThread, type RawDetail, type RawPr, type RawWatchPr, type Thread, type Watched } from "./prs.ts";
+import { canMerge, detailBlockersOf, jiraHref, jiraPrefixes, jiraSite, linkJira, findingsPrompt, fixSubjects, subjectKey, projectFor, linkCandidates, nextCheckMinutes, agentTarget, canSubmitReview, checkOf, filesHeadOid, fixPrompt, repoOfRemote, matchesSearch, commentRange, commentTarget, fullPatch, prFromUrl, rangeFromSelection, diffWatch, latestChecks, parsePatch, pushText, reviewEvents, stackOf, threadStatus, toDetail, toFiles, toList, toPr, toWatched, withDetails, type AgentThread, type RawDetail, type RawPr, type RawWatchPr, type Thread, type Watched } from "./prs.ts";
 
 const base: RawPr = {
   id: "PR_1",
@@ -80,6 +80,11 @@ test("the files' commit comes from the first file that still exists; a deleted o
   assert.equal(filesHeadOid([file("removed", old), file("modified", head)]), head);
   assert.equal(filesHeadOid([file("removed", old)]), null);
   assert.equal(filesHeadOid([]), null);
+});
+
+test("failed checks wait twice as long each time, up to an hour, and never less than your setting", () => {
+  assert.deepEqual([0, 1, 2, 3, 4, 50].map((n) => nextCheckMinutes(5, n)), [5, 10, 20, 40, 60, 60]);
+  assert.equal(nextCheckMinutes(60, 3), 60);
 });
 
 test("a check names its pipeline: the Actions workflow, else the CI app", () => {
