@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { useBbNavigate, useRealtime, useRpc, useSettings, type ExperimentalBadge } from "@get-bb/plugin-sdk/app";
 import type { rpcContract } from "./server";
 import { ALERTS_NEW, ALERTS_SEEN, alertDetail, type Alert } from "./prs";
-import { Ago } from "./parts";
+import { Ago, RISE, stagger } from "./parts";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
@@ -141,13 +141,16 @@ export function AlertsStrip() {
         </button>
       </header>
       <ul className="divide-y divide-border">
-        {shown.slice(0, 6).map((a) => (
-          <li key={a.id}>
+        {shown.slice(0, 6).map((a, i) => (
+          <li key={a.id} style={stagger(i)} className={RISE}>
             <button
               onClick={() => open(a)}
-              className="flex w-full items-start gap-3 px-4 py-3 text-left outline-none transition-colors duration-[var(--prd-hover)] ease-[var(--prd-ease-out)] hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              className="group/alert flex w-full items-center gap-3 px-4 py-3 text-left outline-none transition-colors duration-[var(--prd-hover)] ease-[var(--prd-ease-out)] hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             >
-              <Icon name={ICON[a.kind].name} className={cn("mt-0.5 size-4 shrink-0", ICON[a.kind].className)} aria-hidden />
+              <span className={cn("relative grid size-9 shrink-0 place-items-center overflow-hidden rounded-full transition-transform duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] group-hover/alert:-rotate-6 group-hover/alert:scale-110 motion-reduce:transition-none", ICON[a.kind].className)} aria-hidden>
+                <span className="absolute inset-0 bg-current opacity-10" />
+                <Icon name={ICON[a.kind].name} className="relative size-4" />
+              </span>
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm font-medium">{a.headline}</span>
                 <span className="block truncate text-xs text-muted-foreground">{alertDetail(a)}</span>

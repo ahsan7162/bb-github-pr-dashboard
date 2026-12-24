@@ -4,26 +4,30 @@ import { toast } from "sonner";
 import type { ReactNode } from "react";
 import { UrlLink, definePluginApp, experimental_usePluginId, useBbNavigate, useRpc } from "@get-bb/plugin-sdk/app";
 import type { rpcContract } from "./server";
-import { SNOOZES, isSetAside, matchesSearch, prFromUrl, snoozeUntil, type Pr, type PrList, type SetAside } from "./prs";
+import { FOCUS, SNOOZES, blockerTone, isSetAside, leadBlocker, matchesSearch, prFromUrl, prSteps, saidByStops, snoozeUntil, type Focus, type Pr, type PrList, type SetAside } from "./prs";
 import "./tokens.css";
 import { PrDetailView, openedFromLink, type ListPosition } from "./detail";
 import { AlertListener, AlertsStrip, NotificationSettings, useAlertBadge } from "./alerts";
 import {
   EmptyState,
+  Glow,
   Kbd,
   KeyHelp,
   LineCount,
+  Orb,
   Pill,
+  RISE,
   Segmented,
   Skeleton,
   TONE_TEXT,
+  Track,
   Ago,
-  blockerTone,
+  followPointer,
   prState,
-  Spine,
   type Tone,
   reducedMotion,
-  useArrive,
+  stagger,
+  useGlide,
   useMinute,
 } from "./parts";
 import { Button } from "@/components/ui/button";
@@ -50,6 +54,7 @@ let cachedAskedYou: string[] = [];
 let cachedAt: string | null = null;
 let lastTab: Tab = "open";
 let lastQuery = "";
+let lastFocus: Focus | null = null;
 // The list as last shown (filters and folds applied), for Previous and Next on a PR.
 let listOrder: { repo: string; number: number }[] = [];
 // Where you were in the list, and the row you opened, so coming back lands there.
@@ -190,21 +195,14 @@ function usePrs(tab: Tab) {
   };
 }
 
-const CI: Record<Pr["ci"], { icon: string; tone: Tone; label: string } | null> = {
-  passing: { icon: "CircleCheck", tone: "good", label: "CI passing" },
-  failing: { icon: "CircleX", tone: "bad", label: "CI failing" },
-  pending: { icon: "Clock", tone: "warn", label: "CI running" },
-  none: null,
-};
-
-/** The row's spine colour: its worst blocker, else its state. */
+/** The row's colour: its leading blocker's, else its state's. */
 function rowTone(pr: Pr, isOpen: boolean): Tone {
-  const state = prState(pr);
-  if (!isOpen) return state.label === "Merged" ? "merged" : "neutral";
-  if (pr.ci === "failing" || pr.blockers.some((b) => blockerTone(b) === "bad")) return "bad";
-  if (pr.myReview?.stale || pr.ci === "pending" || pr.blockers.some((b) => blockerTone(b) === "warn")) return "warn";
-  return pr.blockers.length === 0 ? "good" : "neutral";
+  if (!isOpen) return pr.mergedAt ? "merged" : "neutral";
+  const lead = leadBlocker(pr.blockers);
+  if (pr.myReview?.stale && (!lead || blockerTone(lead) !== "bad")) return "warn";
+  return lead ? blockerTone(lead) : "good";
 }
+const TONE_ICON: Record<Tone, string> = { bad: "CircleX", warn: "Clock", good: "CircleCheck", merged: "GitMerge", neutral: "Minus" };
 
 const VERDICT: Record<string, { done: string; since: string }> = {
   APPROVED: { done: "You approved", since: "New commits since you approved" },
@@ -225,13 +223,13 @@ function Verdict({ review }: { review: NonNullable<Pr["myReview"]> }) {
 }
 
 const ROW_CONTROL =
-  "rounded-[var(--prd-radius-control)] p-1 text-muted-foreground transition-colors duration-[var(--prd-hover)] ease-[var(--prd-ease-out)] hover:bg-accent hover:text-foreground";
+  "relative inline-grid size-8 shrink-0 place-items-center rounded-full text-muted-foreground outline-none transition-[color,background-color,scale] duration-[var(--prd-hover)] ease-[var(--prd-ease-out)] hover:scale-110 hover:bg-accent hover:text-foreground active:scale-90 motion-reduce:transition-none";
 
 /** Done and Snooze on a row, or Bring back once it is set aside. */
 function AsideControls({ number, aside, onAside }: { number: number; aside: boolean; onAside: (choice: "done" | "back" | keyof typeof SNOOZES) => void }) {
   if (aside) {
     return (
-      <Button size="sm" variant="ghost" className="mt-2" aria-label={`Bring back #${number}`} onClick={() => onAside("back")}>
+      <Button size="sm" variant="ghost" className="relative" aria-label={`Bring back #${number}`} onClick={() => onAside("back")}>
         Bring back
       </Button>
     );
@@ -243,12 +241,12 @@ function AsideControls({ number, aside, onAside }: { number: number; aside: bool
         aria-label={`Done with #${number}`}
         title="Done: hide until something new happens"
         onClick={() => onAside("done")}
-        className={cn(ROW_CONTROL, "mt-3.5 outline-none focus-visible:ring-2 focus-visible:ring-ring")}
+        className={cn(ROW_CONTROL, "hover:text-success focus-visible:ring-2 focus-visible:ring-ring")}
       >
-        <Icon name="Check" className="size-3.5" aria-hidden />
+        <Icon name="Check" className="size-4" aria-hidden />
       </button>
-      <span title="Snooze" className={cn(ROW_CONTROL, "relative mt-3.5 inline-flex focus-within:ring-2 focus-within:ring-ring")}>
-        <Icon name="Clock" className="size-3.5" aria-hidden />
+      <span title="Snooze" className={cn(ROW_CONTROL, "focus-within:ring-2 focus-within:ring-ring")}>
+        <Icon name="Clock" className="size-4" aria-hidden />
         <select
           aria-label={`Snooze #${number}`}
           value=""
@@ -271,6 +269,7 @@ function AsideControls({ number, aside, onAside }: { number: number; aside: bool
 
 function PrRow({
   pr,
+  index,
   askedYou,
   onOpen,
   showAuthor,
@@ -278,6 +277,8 @@ function PrRow({
   onAside,
 }: {
   pr: Pr;
+  /** Its place in the group, so rows arrive one after another. */
+  index: number;
   askedYou: boolean;
   onOpen: () => void;
   showAuthor: boolean;
@@ -286,122 +287,108 @@ function PrRow({
 }) {
   const state = prState(pr);
   const isOpen = state.label === "Open" || state.label === "Draft";
-  const ci = isOpen ? CI[pr.ci] : null;
-  // A failing or running CI leads the blockers; a passing one sits in the meta line.
-  const blocking = ci && pr.ci !== "passing" ? ci : null;
-  const pills = pr.blockers.filter((b) => !b.startsWith("CI "));
-  const when = pr.mergedAt
-    ? <>merged <Ago iso={pr.mergedAt} /></>
-    : pr.closedAt
-      ? <>closed <Ago iso={pr.closedAt} /></>
-      : <>updated <Ago iso={pr.updatedAt} /></>;
+  const tone = rowTone(pr, isOpen);
+  const lead = leadBlocker(pr.blockers);
+  const leadTone = lead ? blockerTone(lead) : "good";
+  const steps = isOpen ? prSteps(pr) : null;
   return (
-    <li className="group relative flex items-start gap-1 transition-[transform,background-color] duration-[var(--prd-hover)] ease-[var(--prd-ease-out)] hover:-translate-y-px hover:bg-muted/40 active:translate-y-0 active:bg-muted/60">
-      <Spine tone={rowTone(pr, isOpen)} />
+    <li
+      data-glide={pr.id}
+      style={stagger(index)}
+      onPointerMove={followPointer}
+      className={cn("group relative flex items-center gap-0.5 pr-3 first:rounded-t-[inherit] last:rounded-b-[inherit]", RISE)}
+    >
+      <Glow tone={tone} />
       <button
         onClick={onOpen}
         data-pr-row={pr.id}
-        className="flex min-w-0 flex-1 items-start gap-3 py-4 pl-6 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        className="relative flex min-w-0 flex-1 items-center gap-4 rounded-[var(--prd-radius-panel)] py-4 pl-4 pr-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
-        <span className="min-w-0 flex-1 space-y-2">
-          <span className="flex items-start gap-2">
-            <Icon name={state.icon} className={cn("mt-0.5 size-4 shrink-0", TONE_TEXT[state.tone])} aria-label={state.label} />
-            <span className="line-clamp-2 text-[length:var(--prd-text-row)] font-semibold leading-snug">{pr.title}</span>
-          </span>
+        <Orb icon={state.icon} label={state.label} tone={tone} steps={steps} />
+        <span className="min-w-0 flex-1 space-y-1">
+          <span className="line-clamp-2 text-[length:var(--prd-text-row)] font-semibold leading-snug text-pretty">{pr.title}</span>
           {isOpen ? (
-            <span className="flex flex-wrap gap-2">
+            <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm">
               {askedYou ? <Pill tone="warn">Asked you</Pill> : null}
               {pr.myReview ? <Verdict review={pr.myReview} /> : null}
-              {blocking ? (
-                <Pill tone={blocking.tone} icon={blocking.icon}>
-                  {blocking.label}
-                </Pill>
+              <span className={cn("inline-flex items-center gap-1.5 font-medium", TONE_TEXT[leadTone])}>
+                <Icon name={TONE_ICON[leadTone]} className="size-3.5 shrink-0" aria-hidden />
+                {lead ?? (pr.reviewDecision === "APPROVED" ? "Approved, ready to merge" : "Nothing blocking")}
+              </span>
+              {pr.failingChecks.length > 0 ? (
+                <span className="min-w-0 truncate text-muted-foreground" title={pr.failingChecks.map((c) => (c.workflow ? `${c.workflow} › ${c.name}` : c.name)).join("\n")}>
+                  {pr.failingChecks.map((c) => c.name).join(", ")}
+                </span>
               ) : null}
-              {pr.blockers.length === 0 ? (
-                <Pill tone="good" icon="CircleCheck">
-                  {pr.reviewDecision === "APPROVED" ? "Approved, ready to merge" : "Nothing blocking"}
-                </Pill>
-              ) : (
-                pills.map((b) => (
-                  <Pill key={b} tone={blockerTone(b)}>
-                    {b}
-                  </Pill>
-                ))
-              )}
-            </span>
-          ) : null}
-          {isOpen && pr.failingChecks.length > 0 ? (
-            <span className="block space-y-1 text-xs text-destructive">
-              {pr.failingChecks.map((c, i) => (
-                <span key={`${c.name}-${i}`} className="flex min-w-0 items-center gap-1">
-                  <Icon name="CircleX" className="size-3 shrink-0" aria-hidden />
-                  <span className="truncate">
-                    {c.workflow ? <span className="opacity-75">{c.workflow} › </span> : null}
-                    {c.name}
-                  </span>
+              {/* The track says most of these once there is room for it. */}
+              {pr.blockers.filter((b) => b !== lead).map((b) => (
+                <span key={b} className={cn("inline-flex items-center gap-1.5 text-xs", saidByStops(b) && "@4xl/list:hidden", TONE_TEXT[blockerTone(b)])}>
+                  <span className="size-1.5 rounded-full bg-current" aria-hidden />
+                  {b}
                 </span>
               ))}
             </span>
           ) : null}
           <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
             <span className="tabular-nums">#{pr.number}</span>
-            <LineCount additions={pr.additions} deletions={pr.deletions} />
             {showAuthor ? <span>by {pr.author}</span> : null}
-            <span>{when}</span>
-            {ci && pr.ci === "passing" ? (
-              <span className={cn("inline-flex items-center gap-1", TONE_TEXT[ci.tone])}>
-                <Icon name={ci.icon} className="size-3.5" aria-hidden />
-                {ci.label}
-              </span>
-            ) : null}
+            <LineCount additions={pr.additions} deletions={pr.deletions} />
+            <span>{pr.mergedAt ? "merged" : pr.closedAt ? "closed" : "updated"} <Ago iso={pr.mergedAt ?? pr.closedAt ?? pr.updatedAt} /></span>
           </span>
         </span>
-        <Icon
-          name="ChevronRight"
-          className="mt-0.5 size-4 shrink-0 text-muted-foreground opacity-0 transition-opacity duration-[var(--prd-hover)] group-hover:opacity-100"
-          aria-hidden
-        />
+        {steps ? <Track steps={steps} className="hidden w-[22rem] shrink-0 @4xl/list:grid" /> : null}
       </button>
       {isOpen ? <AsideControls number={pr.number} aside={aside} onAside={onAside} /> : null}
-      <UrlLink
-        href={pr.url}
-        aria-label={`Open #${pr.number} on GitHub`}
-        className={cn(ROW_CONTROL, "mr-4 mt-3.5")}
-      >
-        <Icon name="ExternalLink" className="size-3.5" />
+      <UrlLink href={pr.url} aria-label={`Open #${pr.number} on GitHub`} title="Open on GitHub" className={cn(ROW_CONTROL, "focus-visible:ring-2 focus-visible:ring-ring")}>
+        <Icon name="ExternalLink" className="size-4" />
       </UrlLink>
     </li>
   );
 }
 
-function Stat({ label, value, tone, icon }: { label: string; value: number; tone: Tone; icon: string }) {
-  const active = value > 0;
-  return (
-    <div className="rounded-[var(--prd-radius-panel)] border border-border px-4 py-3">
-      <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-        <Icon name={icon} className={cn("size-3.5", active && TONE_TEXT[tone])} aria-hidden />
-        {label}
-      </div>
-      <div className={cn("mt-1 text-[length:var(--prd-text-title)] font-semibold tabular-nums", active ? TONE_TEXT[tone] : "text-muted-foreground")}>
-        {value}
-      </div>
-    </div>
-  );
-}
+const TILES: { id: Focus; label: string; icon: string; tone: Tone }[] = [
+  { id: "ready", label: "Ready to merge", icon: "GitMerge", tone: "good" },
+  { id: "failing", label: "CI failing", icon: "CircleX", tone: "bad" },
+  { id: "changes", label: "Changes requested", icon: "FileDiff", tone: "bad" },
+  { id: "comments", label: "Unresolved comments", icon: "MessageSquare", tone: "bad" },
+];
 
-function OpenStats({ items }: { items: Pr[] }) {
-  const count = (test: (pr: Pr) => boolean) => items.filter(test).length;
+/** The Open tab's totals. Click one to see only those PRs, again to see them all. */
+function FocusTiles({ items, focus, onFocus }: { items: Pr[]; focus: Focus | null; onFocus: (focus: Focus | null) => void }) {
   return (
-    <div className="grid grid-cols-2 gap-2 @xl:grid-cols-4 @6xl:grid-cols-2">
-      <Stat label="CI failing" icon="CircleX" tone="bad" value={count((p) => p.ci === "failing")} />
-      <Stat label="Unresolved comments" icon="MessageSquare" tone="bad" value={count((p) => p.unresolvedThreads > 0)} />
-      <Stat
-        label="Changes requested"
-        icon="FileDiff"
-        tone="warn"
-        value={count((p) => p.reviewDecision === "CHANGES_REQUESTED")}
-      />
-      <Stat label="Ready to merge" icon="GitMerge" tone="good" value={count((p) => p.blockers.length === 0)} />
+    <div role="group" aria-label="Show only" className="grid grid-cols-2 gap-3 @xl:grid-cols-4 @6xl:grid-cols-2">
+      {TILES.map(({ id, label, icon, tone }, i) => {
+        const value = items.filter(FOCUS[id]).length;
+        const on = focus === id;
+        return (
+          <button
+            key={id}
+            type="button"
+            aria-pressed={on}
+            disabled={value === 0 && !on}
+            onClick={() => onFocus(on ? null : id)}
+            style={stagger(i)}
+            className={cn(
+              "group/tile relative flex flex-col items-start overflow-hidden rounded-[var(--prd-radius-panel)] p-4 text-left outline-none ring-inset transition-[scale,opacity,box-shadow] duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] focus-visible:ring-2 focus-visible:ring-ring enabled:hover:scale-[1.02] enabled:active:scale-[0.97] motion-reduce:transition-none",
+              value > 0 || on ? TONE_TEXT[tone] : "text-muted-foreground",
+              on ? "ring-2 ring-current" : focus && "opacity-55 hover:opacity-100",
+              RISE,
+            )}
+          >
+            <span className={cn("absolute inset-0 bg-current transition-opacity duration-200 motion-reduce:transition-none", on ? "opacity-[0.16]" : "opacity-[0.07] group-enabled/tile:group-hover/tile:opacity-[0.12]")} aria-hidden />
+            <Icon
+              name={icon}
+              className="absolute -bottom-4 -right-3 size-20 -rotate-12 opacity-10 transition-transform duration-500 ease-[cubic-bezier(0.34,1.56,0.64,1)] group-enabled/tile:group-hover/tile:rotate-0 group-enabled/tile:group-hover/tile:scale-110 motion-reduce:transition-none"
+              aria-hidden
+            />
+            {/* Keyed, so a new number pops in. */}
+            <span key={value} className="relative block w-fit text-3xl font-semibold leading-none tracking-tight tabular-nums animate-[prd-pop_420ms_cubic-bezier(0.22,1,0.36,1)] motion-reduce:animate-none">
+              {value}
+            </span>
+            <span className={cn("relative mt-2 block text-sm font-medium", value > 0 || on ? "text-foreground" : "text-muted-foreground")}>{label}</span>
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -427,7 +414,7 @@ function RepoHeader({
 }) {
   const [owner, name] = repo.split("/");
   return (
-    <h3 className="group/repo flex min-w-0 items-center gap-2 px-1 text-sm">
+    <h3 className="group/repo flex min-w-0 items-center gap-3 px-1 text-sm">
       <button
         onClick={onToggle}
         aria-expanded={!collapsed}
@@ -439,31 +426,22 @@ function RepoHeader({
           className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform duration-[var(--prd-hover)] ease-[var(--prd-ease-out)]", collapsed && "-rotate-90")}
           aria-hidden
         />
-        <Icon name="Github" className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
         <span className="truncate">
           <span className="text-muted-foreground">{owner}/</span>
           <span className="font-semibold">{name}</span>
         </span>
-        <span className="rounded-full bg-muted px-1.5 text-xs tabular-nums text-muted-foreground">{count}</span>
       </button>
-      <button
-        onClick={onHide}
-        title={`Hide ${repo}`}
-        className="ml-auto rounded-[var(--prd-radius-control)] px-2 py-0.5 text-xs text-muted-foreground opacity-0 outline-none transition-[opacity,color,background-color] duration-[var(--prd-hover)] ease-[var(--prd-ease-out)] hover:bg-accent hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring group-hover/repo:opacity-100"
-      >
-        Hide repo
-      </button>
+      <span className="relative h-px min-w-20 flex-1 bg-border">
+        <button
+          onClick={onHide}
+          title={`Hide ${repo}`}
+          className="absolute right-0 top-1/2 -translate-y-1/2 rounded-[var(--prd-radius-control)] bg-background px-2 py-0.5 text-xs text-muted-foreground opacity-0 outline-none transition-[opacity,color,background-color] duration-[var(--prd-hover)] ease-[var(--prd-ease-out)] hover:bg-accent hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring group-hover/repo:opacity-100"
+        >
+          Hide repo
+        </button>
+      </span>
+      <span className="text-xs tabular-nums text-muted-foreground">{count}</span>
     </h3>
-  );
-}
-
-/** A repo's rows; they arrive (fade and rise) when the group opens. */
-function RepoRows({ children }: { children: ReactNode }) {
-  const ref = useArrive<HTMLUListElement>(null);
-  return (
-    <ul ref={ref} className="divide-y divide-border overflow-hidden rounded-[var(--prd-radius-panel)] border border-border">
-      {children}
-    </ul>
   );
 }
 
@@ -485,6 +463,13 @@ function ListView({
     lastQuery = q;
     setQueryState(q);
   };
+  const [picked, setPickedState] = useState(lastFocus);
+  const setFocus = (f: Focus | null) => {
+    lastFocus = f;
+    setPickedState(f);
+  };
+  const focus = tab === "open" ? picked : null;
+  const glide = useGlide<HTMLDivElement>();
   const [hidden, setHiddenState] = useState<string[]>(() => loadList(HIDDEN_KEY));
   const setHidden = (repos: string[]) => {
     saveList(HIDDEN_KEY, repos);
@@ -510,7 +495,7 @@ function ListView({
   const hiddenCount = repos.filter((r) => hidden.includes(r)).length;
   const showAll = () => setHidden(hidden.filter((r) => !repos.includes(r)));
   const hideAll = () => setHidden([...new Set([...hidden, ...repos])]);
-  const filtering = query.trim() !== "" || hiddenCount > 0;
+  const filtering = query.trim() !== "" || hiddenCount > 0 || focus !== null;
   const [asides, setAsides] = useState(loadAside);
   const [showAside, setShowAside] = useState(false);
   const now = useMinute() * 60_000; // a snooze that ends brings its row back while you watch
@@ -544,7 +529,9 @@ function ListView({
   };
   const found = source?.items.filter((p) => !hidden.includes(p.repo) && matchesSearch(p, query));
   const asideCount = found?.filter(isAside).length ?? 0;
-  const matches = showAside ? found : found?.filter((p) => !isAside(p));
+  // What the tiles count; one that is picked then narrows the rows, never the counts.
+  const pool = showAside ? found : found?.filter((p) => !isAside(p));
+  const matches = focus ? pool?.filter(FOCUS[focus]) : pool;
   // Unfiltered, a tab shows the page prs_list loaded; filtered, up to MATCHES_SHOWN matches from everything.
   const items = matches?.slice(0, filtering ? MATCHES_SHOWN : (list?.items.length ?? 0));
   const inHidden = source?.items.filter((p) => hidden.includes(p.repo)).length ?? 0;
@@ -589,7 +576,7 @@ function ListView({
     return () => window.removeEventListener("keydown", onKey);
   }, []);
   // Wide tabs, Open tab: alerts and totals move to a right column beside the PRs.
-  const side = tab === "open" && !!items && items.length > 0;
+  const side = tab === "open" && !!pool && (pool.length > 0 || focus !== null);
   return (
     <>
     <KeyHelp
@@ -601,7 +588,7 @@ function ListView({
       ]}
     />
     <div ref={root} className="space-y-6">
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex items-center gap-2">
         <Segmented
           label="Pull request state"
           value={tab}
@@ -629,11 +616,7 @@ function ListView({
             { id: "closed", label: "Closed", icon: "GitPullRequestClosed", count: counts?.closed },
           ]}
         />
-        <div className="ml-auto flex items-center gap-1">
-          {fetchedAt ? (
-            <span className="hidden text-xs text-muted-foreground sm:inline">Updated <Ago iso={fetchedAt} /></span>
-          ) : null}
-          <AccountPicker />
+        <div className="ml-auto flex shrink-0 items-center gap-1">
           <UrlLink
             href={`/settings/plugins/${pluginId}`}
             aria-label="Notification settings"
@@ -656,9 +639,10 @@ function ListView({
           </Button>
         </div>
       </div>
-      {repos.length > 0 ? (
         <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-2">
+            {repos.length > 0 ? (
+            <>
             <div className="relative w-full max-w-sm">
               <Icon name="Search" className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
               <Input
@@ -694,7 +678,7 @@ function ListView({
               </Button>
             ) : null}
             {groups.length > 1 ? (
-              <Button variant="ghost" size="sm" className="ml-auto" onClick={() => foldAll(!allFolded)}>
+              <Button variant="ghost" size="sm" onClick={() => foldAll(!allFolded)}>
                 <Icon name={allFolded ? "ChevronDown" : "ChevronUp"} className="size-3.5" />
                 {allFolded ? "Expand all" : "Collapse all"}
               </Button>
@@ -706,8 +690,16 @@ function ListView({
             ) : filtering && list && !history && list.items.length < list.total ? (
               <span className="text-xs text-muted-foreground">Repos and search cover the latest {list.items.length} of {list.total}.</span>
             ) : null}
+            </>
+            ) : null}
+            <div className="ml-auto flex items-center gap-2">
+              {fetchedAt ? (
+                <span className="hidden text-xs text-muted-foreground sm:inline">Updated <Ago iso={fetchedAt} /></span>
+              ) : null}
+              <AccountPicker />
+            </div>
           </div>
-          {reposOpen ? (
+          {repos.length > 0 && reposOpen ? (
             <div role="group" aria-label="Repos to show" className="flex flex-wrap items-center gap-2 rounded-[var(--prd-radius-panel)] border border-border p-4">
               {repos.map((r) => {
                 const shown = !hidden.includes(r);
@@ -740,7 +732,6 @@ function ListView({
             </div>
           ) : null}
         </div>
-      ) : null}
       {error ? (
         <div role="alert" className="rounded-[var(--prd-radius-panel)] border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
           {error}
@@ -750,9 +741,9 @@ function ListView({
       <div className={cn("grid gap-6", side && "@6xl:grid-cols-[minmax(0,1fr)_22rem] @6xl:items-start @6xl:gap-8")}>
         <aside className={cn("min-w-0 space-y-6 empty:hidden", side && "@6xl:sticky @6xl:top-3 @6xl:col-start-2 @6xl:row-start-1")}>
           <AlertsStrip />
-          {side ? <OpenStats items={items} /> : null}
+          {side ? <FocusTiles items={pool} focus={focus} onFocus={setFocus} /> : null}
         </aside>
-        <div className={cn("min-w-0 space-y-6", side && "@6xl:col-start-1 @6xl:row-start-1")}>
+        <div className={cn("@container/list min-w-0 space-y-6", side && "@6xl:col-start-1 @6xl:row-start-1")}>
       {source === undefined || matches === undefined || items === undefined ? (
         error ? null : <Skeleton rows={4} />
       ) : (
@@ -761,8 +752,19 @@ function ListView({
             <EmptyState icon="GitPullRequest">{EMPTY[tab]}</EmptyState>
           ) : items.length === 0 ? (
             <EmptyState icon="Search">
-              <span>{asideCount > 0 && !query.trim() ? "Everything here is done or snoozed." : "No PRs on this tab match."}</span>
+              <span>
+                {focus
+                  ? `Nothing under “${TILES.find((t) => t.id === focus)!.label}” now.`
+                  : asideCount > 0 && !query.trim()
+                    ? "Everything here is done or snoozed."
+                    : "No PRs on this tab match."}
+              </span>
               <span className="flex gap-2">
+                {focus ? (
+                  <Button size="sm" variant="outline" onClick={() => setFocus(null)}>
+                    Show all open PRs
+                  </Button>
+                ) : null}
                 {query.trim() ? (
                   <Button size="sm" variant="outline" onClick={() => setQuery("")}>
                     Clear search
@@ -776,11 +778,11 @@ function ListView({
               </span>
             </EmptyState>
           ) : (
-            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,30rem),1fr))] items-start gap-6">
+            <div ref={glide} className="space-y-6">
             {groups.map(([repo, prs]) => {
               const folded = isFolded(repo);
               return (
-                <section key={repo} className="min-w-0 space-y-2">
+                <section key={repo} data-glide={repo} className="min-w-0 space-y-2">
                   <RepoHeader
                     repo={repo}
                     count={prs.length}
@@ -789,10 +791,11 @@ function ListView({
                     onHide={() => toggleRepo(repo)}
                   />
                   {folded ? null : (
-                    <RepoRows>
-                      {prs.map((pr) => (
+                    <ul className="divide-y divide-border rounded-[var(--prd-radius-panel)] border border-border">
+                      {prs.map((pr, i) => (
                         <PrRow
                           key={pr.id}
+                          index={i}
                           pr={pr}
                           askedYou={askedYou.includes(pr.id)}
                           onOpen={() => onOpen(pr)}
@@ -801,7 +804,7 @@ function ListView({
                           showAuthor={tab === "review" || tab === "reviewed" || tab === "assigned"}
                         />
                       ))}
-                    </RepoRows>
+                    </ul>
                   )}
                 </section>
               );
