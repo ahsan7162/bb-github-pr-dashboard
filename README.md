@@ -92,6 +92,7 @@ beside the title edits it, when GitHub lets you. **Previous** and **Next** step 
 - **Delete branch** on a merged pull request removes its branch (with a confirm step), unless the branch changed since,
   has a new pull request, or another open one is based on it.
 - **Update branch** merges the base branch into the pull request's (with a confirm step), when GitHub allows it.
+- **Viewed** on each file is the same tick as on GitHub's page. It closes the file, and says when the file changed since.
 - Unsent comments, replies and review summaries are kept on this computer until you send or cancel them.
 - **Re-run failed jobs** on the Checks tab restarts the failed GitHub Actions jobs.
 - Once every required check is green (every check when none is required), no review is missing or asks for

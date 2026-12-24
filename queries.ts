@@ -214,6 +214,15 @@ export const UPDATE_BRANCH_MUTATION = `mutation($prId: ID!, $headOid: GitObjectI
   updatePullRequestBranch(input: { pullRequestId: $prId, expectedHeadOid: $headOid, updateMethod: MERGE }) { pullRequest { state } }
 }`;
 
+// REST has the patches but not your Viewed ticks.
+export const VIEWED_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) { pullRequest(number: $number) { files(first: 100) { nodes { path viewerViewedState } } } }
+}`;
+
+export const viewedMutation = (viewed: boolean) => `mutation($prId: ID!, $path: String!) {
+  ${viewed ? "markFileAsViewed" : "unmarkFileAsViewed"}(input: { pullRequestId: $prId, path: $path }) { clientMutationId }
+}`;
+
 /** The branch as it is now, to check again right before deleting it. */
 export const BRANCH_QUERY = `query($prId: ID!) {
   node(id: $prId) { ... on PullRequest { ${BRANCH} repository { nameWithOwner viewerPermission defaultBranchRef { name } } } }

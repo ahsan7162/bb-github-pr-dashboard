@@ -909,6 +909,8 @@ export interface PrFile {
   deletions: number;
   /** Null for binary files, files GitHub will not diff, or very large patches. */
   patch: string | null;
+  /** Your Viewed tick on GitHub; DISMISSED means the file changed after it. Null when GitHub did not say. */
+  viewed: "VIEWED" | "DISMISSED" | "UNVIEWED" | null;
 }
 
 const MAX_PATCH = 200_000;
@@ -918,7 +920,8 @@ export function filesHeadOid(files: RestFile[]): string | null {
   return files.find((f) => f.status !== "removed")?.contents_url?.match(/[?&]ref=([0-9a-f]{40})$/)?.[1] ?? null;
 }
 
-export function toFiles(files: RestFile[]): PrFile[] {
+export function toFiles(files: RestFile[], ticks: { path: string; viewerViewedState: NonNullable<PrFile["viewed"]> }[] = []): PrFile[] {
+  const viewed = new Map(ticks.map((t) => [t.path, t.viewerViewedState]));
   return files.map((f) => ({
     path: f.filename,
     previousPath: f.previous_filename ?? null,
@@ -926,6 +929,7 @@ export function toFiles(files: RestFile[]): PrFile[] {
     additions: f.additions,
     deletions: f.deletions,
     patch: f.patch && f.patch.length <= MAX_PATCH ? f.patch : null,
+    viewed: viewed.get(f.filename) ?? null,
   }));
 }
 

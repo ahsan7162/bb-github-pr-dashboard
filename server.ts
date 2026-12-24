@@ -59,6 +59,8 @@ import {
   DISABLE_AUTO_MERGE_MUTATION,
   ENABLE_AUTO_MERGE_MUTATION,
   UPDATE_BRANCH_MUTATION,
+  VIEWED_QUERY,
+  viewedMutation,
   updatePrMutation,
   REVIEW_DISCARD_MUTATION,
   reviewAddThreadMutation,
@@ -287,9 +289,15 @@ export const rpcContract = defineRpcContract({
           additions: z.number(),
           deletions: z.number(),
           patch: z.string().nullable(),
+          viewed: z.enum(["VIEWED", "DISMISSED", "UNVIEWED"]).nullable(),
         }),
       ),
     }),
+  },
+  /** Your own Viewed tick, the same one GitHub's page shows. */
+  pr_file_viewed: {
+    input: z.object({ prId: nodeId, path: z.string().min(1).max(4096), viewed: z.boolean() }).strict(),
+    output: z.object({ ok: z.literal(true) }),
   },
   pr_reply: {
     input: z.object({ threadId: nodeId, body: commentBody }).strict(),
@@ -756,9 +764,19 @@ export default async function plugin(bb: BbPluginApi) {
     pr_detail: ({ repo, number }) => loadPr(repo, number),
     pr_files: async ({ repo, number }) => {
       // shortcut: first 100 files (one REST page); paginate if PRs this large need it.
-      const res = await github(`/repos/${repo}/pulls/${number}/files?per_page=100`);
+      const [owner, name] = repo.split("/");
+      type Ticks = { repository: { pullRequest: { files: { nodes: Parameters<typeof toFiles>[1] } | null } | null } | null };
+      const [res, ticks] = await Promise.all([
+        github(`/repos/${repo}/pulls/${number}/files?per_page=100`),
+        // The diff matters more than the ticks: without them it just shows no checkboxes.
+        graphql<Ticks>(VIEWED_QUERY, { owner, name, number }).catch(() => null),
+      ]);
       const files = (await res.json()) as RestFile[];
-      return { headOid: filesHeadOid(files), files: toFiles(files) };
+      return { headOid: filesHeadOid(files), files: toFiles(files, ticks?.repository?.pullRequest?.files?.nodes) };
+    },
+    pr_file_viewed: async ({ prId, path, viewed }) => {
+      await graphql(viewedMutation(viewed), { prId, path }, { mutation: true });
+      return { ok: true as const };
     },
     pr_reply: async ({ threadId, body }) => {
       const data = await graphql<{ addPullRequestReviewThreadReply: { comment: { url: string; state: string } | null } | null }>(

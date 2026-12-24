@@ -272,6 +272,14 @@ test("thread status depends on who is looking", () => {
   assert.equal(toDetail(rawDetail, "rev").viewer, "rev");
 });
 
+test("files: your Viewed tick, or none when GitHub did not send it", () => {
+  const f = (filename: string) => ({ filename, status: "modified", additions: 1, deletions: 0 });
+  assert.deepEqual(
+    toFiles([f("a"), f("b"), f("c")], [{ path: "b", viewerViewedState: "DISMISSED" }, { path: "a", viewerViewedState: "VIEWED" }]).map((x) => x.viewed),
+    ["VIEWED", "DISMISSED", null],
+  );
+});
+
 test("files: renames keep the old path; binary and huge patches have no diff", () => {
   assert.deepEqual(toFiles([
     { filename: "src/new.ts", previous_filename: "src/old.ts", status: "renamed", additions: 1, deletions: 1, patch: "@@ -1 +1 @@\n-a\n+b" },

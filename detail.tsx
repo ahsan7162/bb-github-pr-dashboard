@@ -622,6 +622,7 @@ interface LineNote {
 function FileDiff({
   file,
   defaultOpen,
+  onViewed,
   review,
   view,
   codeTheme,
@@ -630,6 +631,7 @@ function FileDiff({
 }: {
   file: PrFile;
   defaultOpen: boolean;
+  onViewed: (path: string, viewed: PrFile["viewed"]) => void;
   review: ReviewContext;
   view: DiffView;
   codeTheme: { name: string; mode: "dark" | "light" };
@@ -653,6 +655,20 @@ function FileDiff({
   useEffect(() => {
     if (holdsTarget) setOpen(true);
   }, [holdsTarget, target]);
+
+  const { busy, error, act } = useAction();
+  const tick = (viewed: boolean) =>
+    act("Couldn't save the tick", async () => {
+      const before = file.viewed;
+      onViewed(file.path, viewed ? "VIEWED" : "UNVIEWED");
+      if (viewed) setOpen(false);
+      try {
+        await rpc.call("pr_file_viewed", { prId: review.prId, path: file.path, viewed });
+      } catch (cause) {
+        onViewed(file.path, before);
+        throw cause;
+      }
+    });
 
   // Clicking the gutter +, or selecting line numbers (click, Shift-click, drag), opens the comment box.
   const pick = useCallback(
@@ -771,27 +787,37 @@ function FileDiff({
 
   return (
     <article data-jump={file.path} data-file={file.path} className="scroll-mt-4 overflow-hidden rounded-[var(--prd-radius-panel)] border border-border">
-      <button
-        onClick={() => setOpen(!open)}
-        aria-expanded={open}
-        className="flex w-full items-center gap-2 px-4 py-3 text-left outline-none transition-colors duration-[var(--prd-hover)] ease-[var(--prd-ease-out)] hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-      >
-        <Icon name={open ? "ChevronDown" : "ChevronRight"} className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-        <Icon name={icon.name} className={cn("size-3.5 shrink-0", icon.className)} aria-label={file.status} />
-        <span className="flex min-w-0 flex-1 items-center gap-1">
-          {file.previousPath ? <PathLabel path={file.previousPath} className="max-w-[40%] opacity-70" /> : null}
-          {file.previousPath ? <Icon name="ArrowRight" className="size-3 shrink-0 text-muted-foreground" aria-hidden /> : null}
-          <PathLabel path={file.path} />
-        </span>
-        {openCount > 0 ? (
-          <Pill tone="neutral" icon="MessageSquare">
-            {openCount}
-          </Pill>
+      <div className="flex items-stretch">
+        <button
+          onClick={() => setOpen(!open)}
+          aria-expanded={open}
+          className="flex min-w-0 flex-1 items-center gap-2 px-4 py-3 text-left outline-none transition-colors duration-[var(--prd-hover)] ease-[var(--prd-ease-out)] hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        >
+          <Icon name={open ? "ChevronDown" : "ChevronRight"} className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+          <Icon name={icon.name} className={cn("size-3.5 shrink-0", icon.className)} aria-label={file.status} />
+          <span className="flex min-w-0 flex-1 items-center gap-1">
+            {file.previousPath ? <PathLabel path={file.previousPath} className="max-w-[40%] opacity-70" /> : null}
+            {file.previousPath ? <Icon name="ArrowRight" className="size-3 shrink-0 text-muted-foreground" aria-hidden /> : null}
+            <PathLabel path={file.path} />
+          </span>
+          {file.viewed === "DISMISSED" ? <Pill tone="warn">Changed since viewed</Pill> : null}
+          {openCount > 0 ? (
+            <Pill tone="neutral" icon="MessageSquare">
+              {openCount}
+            </Pill>
+          ) : null}
+          {draftCount > 0 ? <Pill tone="warn">{draftCount} pending</Pill> : null}
+          <span className="shrink-0 font-mono text-xs tabular-nums text-success">+{file.additions}</span>
+          <span className="shrink-0 font-mono text-xs tabular-nums text-destructive">−{file.deletions}</span>
+        </button>
+        {file.viewed && review.prId ? (
+          <label className="flex shrink-0 cursor-pointer items-center gap-1.5 px-4 text-xs text-muted-foreground transition-colors duration-[var(--prd-hover)] hover:text-foreground">
+            <input type="checkbox" checked={file.viewed === "VIEWED"} disabled={busy} onChange={(e) => void tick(e.target.checked)} aria-label={`Viewed ${file.path}`} />
+            Viewed
+          </label>
         ) : null}
-        {draftCount > 0 ? <Pill tone="warn">{draftCount} pending</Pill> : null}
-        <span className="shrink-0 font-mono text-xs tabular-nums text-success">+{file.additions}</span>
-        <span className="shrink-0 font-mono text-xs tabular-nums text-destructive">−{file.deletions}</span>
-      </button>
+      </div>
+      <ActionError text={error} className="px-4 pb-3 text-right" />
       {open ? (
         file.patch ? (
           <div ref={body} className="border-t border-border">
@@ -1007,7 +1033,17 @@ function usePrFiles(repo: string, number: number, headOid: string | undefined, e
     requested.current = headOid;
     load();
   }, [enabled, headOid, load]);
-  return { files: loaded?.files ?? null, filesOid: loaded?.headOid ?? null, error, retry: load };
+  const setViewed = useCallback(
+    (path: string, viewed: PrFile["viewed"]) => {
+      const now = cachedFiles.get(key);
+      if (!now) return;
+      const next = { ...now, files: now.files.map((f) => (f.path === path ? { ...f, viewed } : f)) };
+      cachedFiles.set(key, next);
+      setLoaded(next);
+    },
+    [key],
+  );
+  return { files: loaded?.files ?? null, filesOid: loaded?.headOid ?? null, error, retry: load, setViewed };
 }
 
 function FilesTab({
@@ -1022,6 +1058,7 @@ function FilesTab({
   filesOid,
   error,
   onRetry,
+  onViewed,
   target,
   flash,
   onChanged,
@@ -1037,6 +1074,7 @@ function FilesTab({
   filesOid: string | null;
   error: string | null;
   onRetry: () => void;
+  onViewed: (path: string, viewed: PrFile["viewed"]) => void;
   target: string | null;
   flash: string | null;
   onChanged: () => void;
@@ -1085,6 +1123,7 @@ function FilesTab({
         <p className="text-xs text-muted-foreground">
           {files.length} file{files.length === 1 ? "" : "s"} changed,{" "}
           <span className="text-success">+{additions}</span> <span className="text-destructive">−{deletions}</span>
+          {files.some((f) => f.viewed) ? <span>, {files.filter((f) => f.viewed === "VIEWED").length} of {files.length} viewed</span> : null}
         </p>
         <div className="ml-auto">
           <Segmented
@@ -1104,7 +1143,8 @@ function FilesTab({
           file={f}
           view={view}
           codeTheme={codeTheme}
-          defaultOpen={i < 3 || threads.some((t) => t.path === f.path && !t.isResolved)}
+          defaultOpen={f.viewed !== "VIEWED" && (i < 3 || threads.some((t) => t.path === f.path && !t.isResolved))}
+          onViewed={onViewed}
           review={review}
           target={target}
           flash={flash}
@@ -2536,7 +2576,7 @@ export function PrDetailView({
   // The stack line below the title already says "Stacked on #N", with a link.
   const blockers = (detail ? detailBlockersOf(detail) : (summary?.blockers ?? [])).filter((b) => !b.startsWith("Stacked on"));
   const activeTab = tab ?? (detail ? firstTab(detail) : "checks");
-  const { files, filesOid, error: filesError, retry: retryFiles } = usePrFiles(repo, number, detail?.headOid, activeTab === "files");
+  const { files, filesOid, error: filesError, retry: retryFiles, setViewed } = usePrFiles(repo, number, detail?.headOid, activeTab === "files");
   const failing = detail?.checks.filter((c) => c.status === "failing").length ?? 0;
   const unresolved = detail?.threads.filter((t) => !t.isResolved && !t.isPending).length ?? 0;
   const drafts = detail?.threads.filter((t) => t.isPending).length ?? 0;
@@ -2975,6 +3015,7 @@ export function PrDetailView({
                 filesOid={filesOid}
                 error={filesError}
                 onRetry={retryFiles}
+                onViewed={setViewed}
                 target={target?.id ?? null}
                 flash={flash}
                 onChanged={reviewed}
