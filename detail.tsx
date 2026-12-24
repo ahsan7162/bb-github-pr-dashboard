@@ -54,6 +54,8 @@ import { cn } from "@/lib/utils";
 
 // Survives remounts so a resize or coming back shows the last result at once.
 const cachedDetails = new Map<string, PrDetail>();
+// How often an open PR reloads while its checks run.
+const LIVE_MS = 30_000;
 // `owner/name#123` of PRs just opened from a GitHub link elsewhere in bb; if one cannot load, it goes to GitHub instead.
 export const openedFromLink = new Set<string>();
 
@@ -2180,18 +2182,23 @@ export function PrDetailView({
     setLinking(false);
     setBatch([]);
   }, [repo, number]);
+  const latest = useRef(0);
   const load = useCallback(() => {
+    // Reloads can overlap (a timed one and one after a comment): only the newest counts.
+    const request = ++latest.current;
     setLoading(true);
     rpc
       .call("pr_detail", { repo, number })
       .then(
         (result) => {
+          if (request !== latest.current) return;
           openedFromLink.delete(key);
           cachedDetails.set(key, result);
           setDetail(result);
           setError(null);
         },
         (cause: unknown) => {
+          if (request !== latest.current) return;
           // Opened from a link and nothing to show: open it on GitHub as bb would have, and go back to the link.
           if (openedFromLink.delete(key) && !cachedDetails.has(key)) {
             nav.current.openUrl(`https://github.com/${repo}/pull/${number}`);
@@ -2201,9 +2208,20 @@ export function PrDetailView({
           setError(cause instanceof Error ? cause.message : String(cause));
         },
       )
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (request === latest.current) setLoading(false);
+      });
   }, [rpc, repo, number, key]);
   useEffect(load, [load]);
+  // While checks run, the page keeps itself current; it stops when the last one finishes.
+  const running = detail?.state === "OPEN" && detail.checks.some((c) => c.status === "pending");
+  useEffect(() => {
+    if (!running) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") load();
+    }, LIVE_MS);
+    return () => window.clearInterval(timer);
+  }, [running, load]);
   const reviewed = () => {
     load();
     onReviewed();
