@@ -1,7 +1,7 @@
 // Run: node --test prs.test.ts   (Node 22.18+ strips the types itself)
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { canMerge, detailBlockersOf, jiraHref, jiraPrefixes, jiraSite, linkJira, findingsPrompt, fixSubjects, subjectKey, projectFor, linkCandidates, nextCheckMinutes, parsePrsArgs, prForAgent, agentTarget, canSubmitReview, checkOf, canDeleteBranch, failedRunIds, filesHeadOid, fixPrompt, repoOfRemote, matchesSearch, commentRange, commentTarget, fullPatch, prFromUrl, rangeFromSelection, diffWatch, latestChecks, parsePatch, pushText, reviewEvents, stackOf, threadStatus, toDetail, toFiles, toList, toPr, toWatched, withDetails, type AgentThread, type RawDetail, type RawPr, type RawWatchPr, type Thread, type Watched } from "./prs.ts";
+import { canMerge, detailBlockersOf, jiraHref, jiraPrefixes, jiraSite, linkJira, findingsPrompt, fixSubjects, subjectKey, projectFor, linkCandidates, mergeAlerts, nextCheckMinutes, parsePrsArgs, prForAgent, agentTarget, canSubmitReview, checkOf, canDeleteBranch, failedRunIds, filesHeadOid, fixPrompt, repoOfRemote, matchesSearch, commentRange, commentTarget, fullPatch, prFromUrl, rangeFromSelection, diffWatch, latestChecks, parsePatch, pushText, reviewEvents, stackOf, threadStatus, toDetail, toFiles, toList, toPr, toWatched, withDetails, type AgentThread, type Alert, type RawDetail, type RawPr, type RawWatchPr, type Thread, type Watched } from "./prs.ts";
 import { detailsQuery, LIST_TABS, listQuery } from "./queries.ts";
 
 test("every tab's request also asks which PRs name you; only open tabs load details", () => {
@@ -290,6 +290,23 @@ test("files: renames keep the old path; binary and huge patches have no diff", (
     ["logo.png", null, null],
     ["big.json", null, null],
   ]);
+});
+
+test("alerts: one waiting per PR, and no second notice until you looked", () => {
+  const a = (id: string, number: number, at: string, over: Partial<Alert> = {}): Alert => ({
+    id, kind: "comment", repo: "o/r", number, url: "", headline: id, detail: "Title", at, seen: false, ...over,
+  });
+  const first = mergeAlerts([], [a("c1", 1, "1"), a("ci1", 1, "1", { kind: "ci" }), a("c2", 2, "1")]);
+  assert.deepEqual(first.notify.map((x) => [x.headline, x.count]), [["ci1", 2], ["c2", 1]]);
+  const second = mergeAlerts(first.alerts, [a("c3", 1, "2")]);
+  assert.deepEqual(second.notify, []);
+  assert.deepEqual(second.alerts.map((x) => [x.headline, x.at, x.count]), [["ci1", "2", 3], ["c2", "1", 1]]);
+  assert.match(pushText(second.alerts.slice(0, 1)).body, /and 2 more updates$/);
+  const looked = second.alerts.map((x) => ({ ...x, seen: true }));
+  const third = mergeAlerts(looked, [a("c4", 1, "3")]);
+  assert.deepEqual(third.notify.map((x) => [x.headline, x.count]), [["c4", 1]]);
+  assert.equal(third.alerts.length, 3);
+  assert.deepEqual(mergeAlerts(third.alerts, [a("c4", 1, "3")]), { alerts: third.alerts, notify: [] });
 });
 
 // ---- reviewing ----

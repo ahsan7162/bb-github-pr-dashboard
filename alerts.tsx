@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useBbNavigate, useRealtime, useRpc, useSettings, type ExperimentalBadge } from "@get-bb/plugin-sdk/app";
 import type { rpcContract } from "./server";
-import { ALERTS_NEW, ALERTS_SEEN, type Alert } from "./prs";
+import { ALERTS_NEW, ALERTS_SEEN, alertDetail, type Alert } from "./prs";
 import { Ago } from "./parts";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
@@ -52,7 +52,7 @@ export function AlertListener() {
   useRealtime(ALERTS_NEW, (payload) => {
     for (const a of alertsIn(payload)) {
       if (prefs.current.toasts) {
-        toast(a.headline, { description: a.detail, action: { label: "Open", onClick: () => open(a) } });
+        toast(a.headline, { description: alertDetail(a), action: { label: "Open", onClick: () => open(a) } });
       }
     }
   });
@@ -91,11 +91,16 @@ export function AlertsStrip() {
       setPaused(r.paused);
       const unread = r.alerts.filter((a) => !a.seen);
       if (unread.length === 0) return;
-      setShown((prev) => [...unread, ...prev.filter((p) => !unread.some((u) => u.id === p.id))]);
-      void rpc.call("alerts_mark_seen").catch(() => {});
+      setShown((prev) => [...unread, ...prev.filter((p) => !unread.some((u) => u.id === p.id || (u.number > 0 && u.repo === p.repo && u.number === p.number)))]);
+      // A page left open in a hidden window has not been looked at.
+      if (document.visibilityState === "visible") void rpc.call("alerts_mark_seen").catch(() => {});
     }, () => {});
   }, [rpc]);
-  useEffect(catchUp, [catchUp]);
+  useEffect(() => {
+    catchUp();
+    document.addEventListener("visibilitychange", catchUp);
+    return () => document.removeEventListener("visibilitychange", catchUp);
+  }, [catchUp]);
   useRealtime(ALERTS_NEW, catchUp);
   return (
     <>
@@ -131,7 +136,7 @@ export function AlertsStrip() {
               <Icon name={ICON[a.kind].name} className={cn("mt-0.5 size-4 shrink-0", ICON[a.kind].className)} aria-hidden />
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm font-medium">{a.headline}</span>
-                <span className="block truncate text-xs text-muted-foreground">{a.detail}</span>
+                <span className="block truncate text-xs text-muted-foreground">{alertDetail(a)}</span>
               </span>
               <span className="shrink-0 text-xs text-muted-foreground"><Ago iso={a.at} /></span>
             </button>

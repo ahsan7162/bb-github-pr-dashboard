@@ -819,6 +819,14 @@ export interface Alert {
   detail: string;
   at: string;
   seen: boolean;
+  /** How many alerts this one stands for; missing means one. */
+  count?: number;
+}
+
+/** The line under an alert's headline. */
+export function alertDetail(a: Alert): string {
+  const more = (a.count ?? 1) - 1;
+  return more > 0 ? `${a.detail} · and ${more} more update${more === 1 ? "" : "s"}` : a.detail;
 }
 
 /**
@@ -867,6 +875,35 @@ export function diffWatch(
   return { alerts, next };
 }
 
+/**
+ * One waiting alert per PR: a new one joins the PR's unseen alert instead of stacking up.
+ * `notify` holds only PRs with nothing waiting, so you hear about a PR again only after you looked.
+ */
+export function mergeAlerts(stored: Alert[], incoming: Alert[]): { alerts: Alert[]; notify: Alert[] } {
+  const known = new Set(stored.map((a) => a.id));
+  const groups = new Map<string, Alert[]>();
+  for (const a of incoming) {
+    if (known.has(a.id)) continue;
+    const key = a.kind === "test" ? a.id : `${a.repo}#${a.number}`;
+    groups.set(key, [...(groups.get(key) ?? []), a]);
+  }
+  let rest = stored;
+  const merged: Alert[] = [];
+  const notify: Alert[] = [];
+  for (const fresh of groups.values()) {
+    const { repo, number, kind } = fresh[0]!;
+    const waiting = kind === "test" ? [] : rest.filter((a) => !a.seen && a.repo === repo && a.number === number);
+    rest = rest.filter((a) => !waiting.includes(a));
+    const all = [...fresh, ...waiting].sort((a, b) => b.at.localeCompare(a.at));
+    // A CI failure leads, however many comments came after it.
+    const lead = all.find((a) => a.kind === "ci") ?? all[0]!;
+    const one = { ...lead, id: fresh[0]!.id, at: all[0]!.at, count: all.reduce((n, a) => n + (a.count ?? 1), 0) };
+    merged.push(one);
+    if (waiting.length === 0) notify.push(one);
+  }
+  return { alerts: [...merged, ...rest], notify };
+}
+
 /** Minutes until the next check: your setting, doubled per failure in a row up to an hour. */
 export function nextCheckMinutes(every: number, failures: number): number {
   return Math.max(every, Math.min(60, every * 2 ** failures));
@@ -874,7 +911,7 @@ export function nextCheckMinutes(every: number, failures: number): number {
 
 /** One system notification for a whole check, so a busy poll does not send a burst. */
 export function pushText(alerts: Alert[]): { title: string; body: string } {
-  if (alerts.length === 1) return { title: alerts[0]!.headline, body: alerts[0]!.detail };
+  if (alerts.length === 1) return { title: alerts[0]!.headline, body: alertDetail(alerts[0]!) };
   return { title: `${alerts.length} new PR alerts`, body: alerts.map((a) => a.headline).join("\n") };
 }
 

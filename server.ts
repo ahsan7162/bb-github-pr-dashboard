@@ -18,6 +18,7 @@ import { z } from "zod";
 import {
   agentTarget,
   linkCandidates,
+  mergeAlerts,
   canDeleteBranch,
   canSubmitReview,
   ALERTS_NEW,
@@ -216,6 +217,7 @@ const alertSchema = z.object({
   detail: z.string(),
   at: z.string(),
   seen: z.boolean(),
+  count: z.number().optional(),
 });
 const alertsSchema = z.object({
   alerts: z.array(alertSchema),
@@ -604,14 +606,13 @@ export default async function plugin(bb: BbPluginApi) {
   const summary = (alerts: Alert[]) => ({ alerts, unread: alerts.filter((a) => !a.seen).length, paused });
 
   // kv is the source of truth: a closed window catches up from it on next open.
-  async function addAlerts(alerts: Alert[]): Promise<Alert[]> {
-    const stored = await readAlerts();
-    const known = new Set(stored.map((a) => a.id));
-    const fresh = alerts.filter((a) => !known.has(a.id));
-    if (fresh.length === 0) return [];
-    await bb.storage.kv.set("alerts", [...fresh, ...stored].slice(0, MAX_ALERTS));
-    bb.realtime.publish(ALERTS_NEW, { alerts: fresh });
-    return fresh;
+  /** Stores new alerts and returns the ones worth a toast and a notification. */
+  async function addAlerts(incoming: Alert[]): Promise<Alert[]> {
+    if (incoming.length === 0) return [];
+    const { alerts, notify } = mergeAlerts(await readAlerts(), incoming);
+    await bb.storage.kv.set("alerts", alerts.slice(0, MAX_ALERTS));
+    bb.realtime.publish(ALERTS_NEW, { alerts: notify }); // even when empty: open pages re-read alerts_list
+    return notify;
   }
 
   /** One system notification for a batch. Never throws: the watcher must outlive a missing or disabled push-notifications. */
