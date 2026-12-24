@@ -4,13 +4,13 @@
    Colours stay bb's: only the merged violet is the plugin's own. */
 :root {
   /* Shape */
-  --prd-radius-control: 6px;
-  --prd-radius-panel: 10px;
+  --prd-radius-control: 8px;
+  --prd-radius-panel: 16px;
   --prd-spine: 3px;
   --prd-spine-wide: 5px;
 
   /* Type steps (bb's own font families) */
-  --prd-text-title: 20px;
+  --prd-text-title: 24px;
   --prd-text-row: 15px;
 
   /* Motion */
@@ -31,4 +31,27 @@
     --prd-arrive: 0ms;
     --prd-expand: 0ms;
   }
+}
+
+/* Keyframes, used as animate-[prd-…]. They have their own lengths, so every use needs motion-reduce:animate-none. */
+@keyframes prd-pop {
+  from { transform: scale(0.3) rotate(-40deg); opacity: 0; }
+  60% { transform: scale(1.18) rotate(6deg); opacity: 1; }
+  to { transform: none; }
+}
+@keyframes prd-rise {
+  from { transform: translateY(10px); opacity: 0; }
+}
+@keyframes prd-fill {
+  from { transform: scaleX(0.02); }
+}
+/* Merged: sparks fly off the ring. */
+@keyframes prd-spark {
+  from { transform: rotate(var(--turn)) translateY(-30px) scale(1.4); opacity: 1; }
+  to { transform: rotate(var(--turn)) translateY(-68px) scale(0.2); opacity: 0; }
+}
+/* Loading: a band of light over the placeholder. */
+@keyframes prd-shimmer {
+  from { background-position: 150% 0; }
+  to { background-position: -50% 0; }
 }
