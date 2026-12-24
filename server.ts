@@ -500,7 +500,7 @@ export default async function plugin(bb: BbPluginApi) {
       type: "string",
       label: "GitHub token (optional)",
       description:
-        "Leave empty to use the GitHub CLI login on this machine. Otherwise a token with `repo` scope (classic), or Pull requests read and write plus Checks read (fine-grained); authorize it for SSO orgs. Write access is only used when you comment, reply, review, close or reopen.",
+        "Leave empty to use the GitHub CLI login on this machine. Otherwise a token with `repo` scope (classic), or Pull requests read and write, Checks read, plus Actions write to re-run jobs and Contents write to merge or delete a branch (fine-grained); authorize it for SSO orgs. Write access is only used when you click.",
       secret: true,
     },
     notifyCi: {

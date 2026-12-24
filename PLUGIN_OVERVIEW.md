@@ -37,6 +37,6 @@ Requests go to GitHub, from the bb server, only for what you open and for alert 
 ## Requirements
 
 - A GitHub account. By default the plugin uses the [GitHub CLI](https://cli.github.com) login on the machine running bb (`gh auth login`); with several gh accounts, pick one on My PRs.
-- Or a personal access token: `repo` scope (classic), or Pull requests read and write plus Checks read (fine-grained), authorized for SAML SSO organizations. Write access is used only when you click.
+- Or a personal access token: `repo` scope (classic), or Pull requests read and write, Checks read, plus Actions write to re-run jobs and Contents write to merge or delete a branch (fine-grained), authorized for SAML SSO organizations. Write access is used only when you click.
 - Alerts run while the bb server runs. Notifications need bb's Push notifications plugin; desktop and web banners appear while a bb window is open.
 - github.com only; GitHub Enterprise Server is not supported yet.

@@ -96,7 +96,8 @@ beside the title edits it, when GitHub lets you. **Previous** and **Next** step 
   has a new pull request, or another open one is based on it.
 - **Update branch** merges the base branch into the pull request's (with a confirm step), when GitHub allows it.
 - **Viewed** on each file is the same tick as on GitHub's page. It closes the file, and says when the file changed since.
-- Unsent comments, replies and review summaries are kept on this computer until you send or cancel them.
+- Unsent comments and replies are kept on this computer until you send or cancel them; a review summary, until you
+  submit it or empty the box.
 - **Re-run failed jobs** on the Checks tab restarts the failed GitHub Actions jobs.
 - Once every required check is green (every check when none is required), no review is missing or asks for
   changes and GitHub does not report it blocked, **Merge** an open pull request (with a confirm step), using the repo's default merge method, or another
@@ -228,7 +229,8 @@ list does not mute its alerts.
   ```
 
   A classic token needs `repo`. A fine-grained one needs Pull requests read and
-  write (write only for comments, replies, resolving threads, deletes, reviews, edits, ready or draft, close and reopen) and Checks read.
+  write, Checks read, plus Actions write to re-run failed jobs and Contents write to merge or delete a branch. Write
+  access is only used when you click.
   For organizations that enforce SAML SSO, authorize the token for them, or their
   pull requests are left out.
 - Alerts run while the bb server runs. Desktop notifications need bb's Push
