@@ -247,6 +247,8 @@ echo '{"repo":"owner/name","number":1}' > in.json
 bb plugin rpc call bb-github-pr-dashboard pr_detail --input-file in.json
 ```
 
+- `bb prs list [tab]` and `bb prs show owner/repo#12` print the same data as JSON for agents. Read-only, with your
+  GitHub login: any bb agent thread can run them.
 - `server.ts`: `accounts` and `account_select` (which gh login to use), the `prs_list`, `prs_history`, `pr_detail` and `pr_files` RPCs; the
   writes `pr_reply`, `pr_comment`, `pr_line_comment`, `pr_submit_review`,
   `pr_discard_review`, `pr_delete_comment`, `pr_edit` (title and description) and `pr_set_state` (close,

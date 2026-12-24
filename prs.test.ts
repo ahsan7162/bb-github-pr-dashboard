@@ -1,7 +1,7 @@
 // Run: node --test prs.test.ts   (Node 22.18+ strips the types itself)
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { canMerge, detailBlockersOf, jiraHref, jiraPrefixes, jiraSite, linkJira, findingsPrompt, fixSubjects, subjectKey, projectFor, linkCandidates, nextCheckMinutes, agentTarget, canSubmitReview, checkOf, filesHeadOid, fixPrompt, repoOfRemote, matchesSearch, commentRange, commentTarget, fullPatch, prFromUrl, rangeFromSelection, diffWatch, latestChecks, parsePatch, pushText, reviewEvents, stackOf, threadStatus, toDetail, toFiles, toList, toPr, toWatched, withDetails, type AgentThread, type RawDetail, type RawPr, type RawWatchPr, type Thread, type Watched } from "./prs.ts";
+import { canMerge, detailBlockersOf, jiraHref, jiraPrefixes, jiraSite, linkJira, findingsPrompt, fixSubjects, subjectKey, projectFor, linkCandidates, nextCheckMinutes, parsePrsArgs, prForAgent, agentTarget, canSubmitReview, checkOf, filesHeadOid, fixPrompt, repoOfRemote, matchesSearch, commentRange, commentTarget, fullPatch, prFromUrl, rangeFromSelection, diffWatch, latestChecks, parsePatch, pushText, reviewEvents, stackOf, threadStatus, toDetail, toFiles, toList, toPr, toWatched, withDetails, type AgentThread, type RawDetail, type RawPr, type RawWatchPr, type Thread, type Watched } from "./prs.ts";
 import { detailsQuery, LIST_TABS, listQuery } from "./queries.ts";
 
 test("every tab's request also asks which PRs name you; only open tabs load details", () => {
@@ -589,6 +589,22 @@ test("fix subjects: resolved threads drop out, same-named checks in two workflow
   assert.equal(keys.length, 3);
   assert.equal(new Set(keys).size, 3);
   assert.ok(!keys.includes("t:gone"));
+});
+
+test("bb prs: arguments, and only what others can see of a PR", () => {
+  assert.deepEqual(parsePrsArgs(["list"], LIST_TABS), { tab: "open" });
+  assert.deepEqual(parsePrsArgs(["list", "review"], LIST_TABS), { tab: "review" });
+  const pr = { repo: "o/r.x", number: 12 };
+  assert.deepEqual(parsePrsArgs(["show", "o/r.x#12"], LIST_TABS), pr);
+  assert.deepEqual(parsePrsArgs(["show", "https://github.com/o/r.x/pull/12"], LIST_TABS), pr);
+  for (const bad of [[], ["list", "all"], ["show"], ["show", "o/r"], ["show", "o/r#0"], ["show", "o/r#1", "x"], ["merge", "o/r#1"]]) {
+    assert.equal(parsePrsArgs(bad, LIST_TABS), null, bad.join(" "));
+  }
+  const d = toDetail(rawDetail);
+  const open = d.threads.filter((t) => !t.isResolved);
+  const out = prForAgent({ ...d, threads: [...open, { ...open[0]!, isPending: true }] });
+  assert.equal(out.unresolvedComments.length, open.length);
+  assert.deepEqual(out.failingChecks.map((c) => c.name), ["bad"]);
 });
 
 test("only required checks decide a merge; with none required, every check does", () => {

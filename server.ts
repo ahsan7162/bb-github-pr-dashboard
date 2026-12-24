@@ -24,6 +24,9 @@ import {
   diffWatch,
   filesHeadOid,
   foundPrs,
+  listForAgent,
+  parsePrsArgs,
+  prForAgent,
   nextCheckMinutes,
   pushText,
   toDetail,
@@ -630,35 +633,73 @@ export default async function plugin(bb: BbPluginApi) {
     },
   });
 
-  bb.rpc.register(rpcContract, {
-    prs_list: async ({ tab }) => {
-      const data = await graphql<
-        Record<(typeof LIST_TABS)[number], RawSearch> & { askedYou: { nodes: SearchNodes<{ id: string; url: string }> } }
-      >(listQuery(tab));
-      const count = (t: (typeof LIST_TABS)[number]) => data[t].issueCount;
-      let search = data[tab];
-      const query = detailsQuery(tab);
-      if (query) {
-        const ids = foundPrs(search.nodes).flatMap((n) => (n.id ? [n.id] : []));
-        const batches = Array.from({ length: Math.ceil(ids.length / DETAILS_BATCH) }, (_, i) =>
-          graphql<{ nodes: (Partial<RawPr> | null)[] }>(query, { ids: ids.slice(i * DETAILS_BATCH, (i + 1) * DETAILS_BATCH) }),
-        );
-        search = withDetails(search, (await Promise.all(batches)).flatMap((b) => b.nodes));
+  /** One tab's PRs, with every tab's count. */
+  async function loadTab(tab: (typeof LIST_TABS)[number]) {
+    const data = await graphql<
+      Record<(typeof LIST_TABS)[number], RawSearch> & { askedYou: { nodes: SearchNodes<{ id: string; url: string }> } }
+    >(listQuery(tab));
+    const count = (t: (typeof LIST_TABS)[number]) => data[t].issueCount;
+    let search = data[tab];
+    const query = detailsQuery(tab);
+    if (query) {
+      const ids = foundPrs(search.nodes).flatMap((n) => (n.id ? [n.id] : []));
+      const batches = Array.from({ length: Math.ceil(ids.length / DETAILS_BATCH) }, (_, i) =>
+        graphql<{ nodes: (Partial<RawPr> | null)[] }>(query, { ids: ids.slice(i * DETAILS_BATCH, (i + 1) * DETAILS_BATCH) }),
+      );
+      search = withDetails(search, (await Promise.all(batches)).flatMap((b) => b.nodes));
+    }
+    return {
+      list: toList(search),
+      counts: {
+        open: count("open"),
+        review: count("review"),
+        reviewed: count("reviewed"),
+        assigned: count("assigned"),
+        merged: count("merged"),
+        closed: count("closed"),
+      },
+      askedYou: foundPrs(data.askedYou.nodes).map((n) => n.id),
+      fetchedAt: new Date().toISOString(),
+    };
+  }
+
+  async function loadPr(repo: string, number: number) {
+    const [owner, name] = repo.split("/");
+    const data = await graphql<{ viewer: { login: string }; repository: { pullRequest: RawDetail | null } | null }>(
+      PR_DETAIL_QUERY,
+      { owner, name, number },
+    );
+    const pr = data.repository?.pullRequest;
+    if (!pr) {
+      throw new experimental_PluginRpcRefusal({ code: "not_found", message: `${repo}#${number} not found` });
+    }
+    return toDetail(pr, data.viewer.login);
+  }
+
+  // Read-only: any agent thread can run it with your GitHub login, so nothing here may write.
+  bb.cli.register({
+    name: "prs",
+    summary: "Read your GitHub pull requests as JSON: what blocks each one, failing checks and unresolved comments. Read-only.",
+    commands: [
+      { name: "list", summary: "PRs on one tab (default: open) and what blocks each", usage: `bb prs list [${LIST_TABS.join("|")}]` },
+      { name: "show", summary: "One PR's blockers, failing checks with their errors, and unresolved comments", usage: "bb prs show <owner/repo#number | GitHub PR URL>" },
+    ],
+    async run(argv) {
+      const command = parsePrsArgs(argv, LIST_TABS);
+      if (!command) {
+        return { exitCode: 2, stderr: `Usage:\n  bb prs list [${LIST_TABS.join("|")}]\n  bb prs show <owner/repo#number | GitHub PR URL>\n` };
       }
-      return {
-        list: toList(search),
-        counts: {
-          open: count("open"),
-          review: count("review"),
-          reviewed: count("reviewed"),
-          assigned: count("assigned"),
-          merged: count("merged"),
-          closed: count("closed"),
-        },
-        askedYou: foundPrs(data.askedYou.nodes).map((n) => n.id),
-        fetchedAt: new Date().toISOString(),
-      };
+      try {
+        const out = "tab" in command ? listForAgent((await loadTab(command.tab)).list) : prForAgent(await loadPr(command.repo, command.number));
+        return { exitCode: 0, stdout: `${JSON.stringify(out, null, 2)}\n` };
+      } catch (cause) {
+        return { exitCode: 1, stderr: `${cause instanceof Error ? cause.message : String(cause)}\n` };
+      }
     },
+  });
+
+  bb.rpc.register(rpcContract, {
+    prs_list: ({ tab }) => loadTab(tab),
     prs_history: async ({ state }) => {
       const items: ReturnType<typeof toList>["items"] = [];
       let total = 0;
@@ -674,18 +715,7 @@ export default async function plugin(bb: BbPluginApi) {
       }
       return { total, items };
     },
-    pr_detail: async ({ repo, number }) => {
-      const [owner, name] = repo.split("/");
-      const data = await graphql<{ viewer: { login: string }; repository: { pullRequest: RawDetail | null } | null }>(
-        PR_DETAIL_QUERY,
-        { owner, name, number },
-      );
-      const pr = data.repository?.pullRequest;
-      if (!pr) {
-        throw new experimental_PluginRpcRefusal({ code: "not_found", message: `${repo}#${number} not found` });
-      }
-      return toDetail(pr, data.viewer.login);
-    },
+    pr_detail: ({ repo, number }) => loadPr(repo, number),
     pr_files: async ({ repo, number }) => {
       // shortcut: first 100 files (one REST page); paginate if PRs this large need it.
       const res = await github(`/repos/${repo}/pulls/${number}/files?per_page=100`);
