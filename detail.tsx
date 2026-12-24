@@ -427,32 +427,55 @@ function AttentionCheck({ check, live }: { check: CheckDetail; live: boolean }) 
   );
 }
 
+/** Runs one button's request and keeps its failure for ActionError, so it stays by the button until the next try. */
+function useAction() {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const act = async (failed: string, work: () => Promise<void>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await work();
+    } catch (cause) {
+      setError(`${failed}: ${(cause instanceof Error ? cause.message : String(cause)).replace(/^GitHub: /, "")}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { busy, error, act, clear: () => setError(null) };
+}
+
+function ActionError({ text, className }: { text: string | null; className?: string }) {
+  return text ? (
+    <p role="alert" className={cn("text-xs text-destructive", className)}>
+      {text}
+    </p>
+  ) : null;
+}
+
 /** Restarts the failed GitHub Actions jobs; other CI tools are opened from their own link. */
 function RerunButton({ repo, checks, onDone }: { repo: string; checks: CheckDetail[]; onDone: () => void }) {
   const rpc = useRpc<typeof rpcContract>();
-  const [busy, setBusy] = useState(false);
+  const { busy, error, act } = useAction();
   const runIds = failedRunIds(repo, checks);
   if (runIds.length === 0) return null;
-  const run = async () => {
-    setBusy(true);
-    try {
+  const run = () =>
+    act("Couldn't restart every failed job", async () => {
       const { started, refused } = await rpc.call("pr_rerun", { repo, runIds });
       if (started > 0) {
         toast.success("Failed jobs are restarting");
         onDone();
       }
-      if (refused) toast.error(refused);
-    } catch (cause) {
-      toast.error(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setBusy(false);
-    }
-  };
+      if (refused) throw new Error(refused);
+    });
   return (
-    <Button size="sm" variant="outline" disabled={busy} onClick={() => void run()}>
-      <Icon name="RotateCcw" className="size-3.5" />
-      {busy ? "Restarting…" : "Re-run failed jobs"}
-    </Button>
+    <div className="space-y-2">
+      <Button size="sm" variant="outline" disabled={busy} onClick={() => void run()}>
+        <Icon name="RotateCcw" className="size-3.5" />
+        {busy ? "Restarting…" : "Re-run failed jobs"}
+      </Button>
+      <ActionError text={error} />
+    </div>
   );
 }
 
@@ -1071,33 +1094,38 @@ function CommentBlock({ comment, onDeleted, children }: { comment: Comment; onDe
 function DeleteComment({ comment, kind, onDeleted }: { comment: Comment; kind: "issue" | "review"; onDeleted: () => void }) {
   const rpc = useRpc<typeof rpcContract>();
   const [confirming, setConfirming] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const { busy, error, act, clear } = useAction();
   const viewer = useContext(PrContext)?.viewer;
   // Write access lets GitHub delete anyone's comment; only offer it on your own.
   if (!comment.canDelete || !comment.id || !viewer || comment.author !== viewer) return null;
-  const run = async () => {
-    setBusy(true);
-    try {
+  const run = () =>
+    act("Couldn't delete the comment", async () => {
       await rpc.call("pr_delete_comment", { id: comment.id, kind });
       toast.success("Comment deleted");
       onDeleted();
-    } catch (cause) {
-      toast.error(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setBusy(false);
       setConfirming(false);
-    }
-  };
+    });
   return confirming ? (
-    <span className="ml-auto inline-flex items-center gap-1">
-      <span className="text-muted-foreground">Delete this comment?</span>
-      <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirming(false)}>
-        Cancel
-      </Button>
-      <Button size="sm" variant="destructive" disabled={busy} onClick={() => void run()}>
-        {busy ? "Deleting…" : "Delete"}
-      </Button>
-    </span>
+    <>
+      <span className="ml-auto inline-flex items-center gap-1">
+        <span className="text-muted-foreground">Delete this comment?</span>
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={busy}
+          onClick={() => {
+            setConfirming(false);
+            clear();
+          }}
+        >
+          Cancel
+        </Button>
+        <Button size="sm" variant="destructive" disabled={busy} onClick={() => void run()}>
+          {busy ? "Deleting…" : "Delete"}
+        </Button>
+      </span>
+      <ActionError text={error} className="order-last basis-full text-right" />
+    </>
   ) : (
     <button
       type="button"
@@ -1164,19 +1192,13 @@ function ThreadCard({
 }) {
   const rpc = useRpc<typeof rpcContract>();
   const [replying, setReplying] = useState(false);
-  const [toggling, setToggling] = useState(false);
-  const toggleResolved = async () => {
-    setToggling(true);
-    try {
+  const { busy: toggling, error: toggleError, act } = useAction();
+  const toggleResolved = () =>
+    act(thread.isResolved ? "Couldn't unresolve the thread" : "Couldn't resolve the thread", async () => {
       const { resolved } = await rpc.call("pr_resolve_thread", { threadId: thread.id, resolved: !thread.isResolved });
       toast.success(resolved ? "Thread resolved" : "Thread reopened");
       onPosted();
-    } catch (cause) {
-      toast.error(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setToggling(false);
-    }
-  };
+    });
   const pill = {
     resolved: (
       <Pill tone="good" icon="CircleCheck">
@@ -1285,6 +1307,7 @@ function ThreadCard({
                 <Icon name="ExternalLink" className="size-3" aria-hidden />
               </UrlLink>
             ) : null}
+            <ActionError text={toggleError} className="basis-full" />
           </div>
         )}
       </div>
@@ -1562,38 +1585,44 @@ function StateButton({
   onDone: () => void;
 }) {
   const rpc = useRpc<typeof rpcContract>();
-  const [busy, setBusy] = useState(false);
+  const { busy, error, act, clear } = useAction();
   if (!prId || (state !== "OPEN" && state !== "CLOSED")) return null;
   const action = state === "OPEN" ? "close" : "reopen";
-  const run = async () => {
-    setBusy(true);
-    try {
+  const run = () =>
+    act(`Couldn't ${action} the pull request`, async () => {
       await rpc.call("pr_set_state", { prId, action });
       toast.success(action === "close" ? "Pull request closed" : "Pull request reopened");
       onDone();
-    } catch (cause) {
-      toast.error(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setBusy(false);
       setConfirming(false);
-    }
-  };
+    });
   if (action === "reopen") {
     return (
-      <Button size="sm" variant="outline" disabled={busy} onClick={() => void run()}>
-        <Icon name="GitPullRequest" className="size-3.5" />
-        {busy ? "Reopening…" : "Reopen"}
-      </Button>
+      <>
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => void run()}>
+          <Icon name="GitPullRequest" className="size-3.5" />
+          {busy ? "Reopening…" : "Reopen"}
+        </Button>
+        <ActionError text={error} className="order-last basis-full text-right" />
+      </>
     );
   }
   return confirming ? (
     <>
-      <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirming(false)}>
+      <Button
+        size="sm"
+        variant="ghost"
+        disabled={busy}
+        onClick={() => {
+          setConfirming(false);
+          clear();
+        }}
+      >
         Cancel
       </Button>
       <Button size="sm" variant="destructive" disabled={busy} onClick={() => void run()}>
         {busy ? "Closing…" : "Confirm close"}
       </Button>
+      <ActionError text={error} className="order-last basis-full text-right" />
     </>
   ) : null;
 }
@@ -1856,60 +1885,62 @@ function PrMenu({ pr, onRefresh, onClose, onLink }: { pr: PrDetail; onRefresh: (
 /** Draft to Ready for review and back, on your own open PRs only. */
 function DraftButton({ prId, state, isDraft, onDone }: { prId: string; state: string; isDraft: boolean; onDone: () => void }) {
   const rpc = useRpc<typeof rpcContract>();
-  const [busy, setBusy] = useState(false);
+  const { busy, error, act } = useAction();
   if (!prId || state !== "OPEN") return null;
-  const run = async () => {
-    setBusy(true);
-    try {
+  const run = () =>
+    act(isDraft ? "Couldn't mark it ready" : "Couldn't convert it to a draft", async () => {
       await rpc.call("pr_set_state", { prId, action: isDraft ? "ready" : "draft" });
       toast.success(isDraft ? "Ready for review" : "Converted to draft");
       onDone();
-    } catch (cause) {
-      toast.error(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setBusy(false);
-    }
-  };
-  return isDraft ? (
-    <Button size="sm" disabled={busy} onClick={() => void run()}>
-      <Icon name="Eye" className="size-3.5" />
-      {busy ? "Marking…" : "Ready for review"}
-    </Button>
-  ) : (
-    <Button size="sm" variant="ghost" disabled={busy} onClick={() => void run()}>
-      <Icon name="GitPullRequestDraft" className="size-3.5" />
-      {busy ? "Converting…" : "Convert to draft"}
-    </Button>
+    });
+  return (
+    <>
+      {isDraft ? (
+        <Button size="sm" disabled={busy} onClick={() => void run()}>
+          <Icon name="Eye" className="size-3.5" />
+          {busy ? "Marking…" : "Ready for review"}
+        </Button>
+      ) : (
+        <Button size="sm" variant="ghost" disabled={busy} onClick={() => void run()}>
+          <Icon name="GitPullRequestDraft" className="size-3.5" />
+          {busy ? "Converting…" : "Convert to draft"}
+        </Button>
+      )}
+      <ActionError text={error} className="order-last basis-full text-right" />
+    </>
   );
 }
 
 /** Merge the base branch into this one, with a confirm step; shown only when GitHub would allow it. */
 function UpdateBranchButton({ detail, onDone }: { detail: PrDetail; onDone: () => void }) {
   const rpc = useRpc<typeof rpcContract>();
-  const [busy, setBusy] = useState(false);
+  const { busy, error, act, clear } = useAction();
   const [confirming, setConfirming] = useState(false);
   if (detail.state !== "OPEN" || !detail.canUpdateBranch || !detail.headOid) return null;
-  const run = async () => {
-    setBusy(true);
-    try {
+  const run = () =>
+    act("Couldn't update the branch", async () => {
       await rpc.call("pr_update_branch", { prId: detail.id, headOid: detail.headOid });
       toast.success(`Merging ${detail.baseRefName} into the branch`);
       onDone();
-    } catch (cause) {
-      toast.error(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setBusy(false);
       setConfirming(false);
-    }
-  };
+    });
   return confirming ? (
     <>
-      <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirming(false)}>
+      <Button
+        size="sm"
+        variant="ghost"
+        disabled={busy}
+        onClick={() => {
+          setConfirming(false);
+          clear();
+        }}
+      >
         Cancel
       </Button>
       <Button size="sm" variant="outline" disabled={busy} onClick={() => void run()}>
         {busy ? "Updating…" : `Merge ${detail.baseRefName} into this branch`}
       </Button>
+      <ActionError text={error} className="order-last basis-full text-right" />
     </>
   ) : (
     <Button size="sm" variant="outline" onClick={() => setConfirming(true)}>
@@ -1968,20 +1999,14 @@ function MethodPicker({ methods, value, onChange, disabled }: { methods: MergeMe
 /** Shown while GitHub is set to merge the PR by itself. */
 function AutoMergeStatus({ detail, onDone }: { detail: PrDetail; onDone: () => void }) {
   const rpc = useRpc<typeof rpcContract>();
-  const [busy, setBusy] = useState(false);
+  const { busy, error, act } = useAction();
   if (detail.state !== "OPEN" || !detail.autoMerge) return null;
-  const cancel = async () => {
-    setBusy(true);
-    try {
+  const cancel = () =>
+    act("Couldn't cancel auto-merge", async () => {
       await rpc.call("pr_auto_merge_cancel", { prId: detail.id });
       toast.success("GitHub will no longer merge it by itself");
       onDone();
-    } catch (cause) {
-      toast.error(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
   return (
     <>
       <Pill tone="good">Merges when ready</Pill>
@@ -1990,6 +2015,7 @@ function AutoMergeStatus({ detail, onDone }: { detail: PrDetail; onDone: () => v
           {busy ? "Cancelling…" : "Cancel auto-merge"}
         </Button>
       ) : null}
+      <ActionError text={error} className="order-last basis-full text-right" />
     </>
   );
 }
@@ -1997,7 +2023,7 @@ function AutoMergeStatus({ detail, onDone }: { detail: PrDetail; onDone: () => v
 /** Merge once every required check is green (every check when none is required), with a confirm step; merges the head commit those checks ran on. */
 function MergeButton({ detail, onDone }: { detail: PrDetail; onDone: () => void }) {
   const rpc = useRpc<typeof rpcContract>();
-  const [busy, setBusy] = useState(false);
+  const { busy, error, act, clear } = useAction();
   const [confirming, setConfirming] = useState(false);
   const { method, choose } = useMergeMethod(detail);
   // Not ready yet: offer to let GitHub merge it later instead.
@@ -2005,19 +2031,13 @@ function MergeButton({ detail, onDone }: { detail: PrDetail; onDone: () => void 
   if (later && (detail.state !== "OPEN" || detail.autoMerge || !detail.canEnableAutoMerge || !detail.headOid)) return null;
   const label = MERGE_LABEL[method];
   const optional = detail.checks.filter((c) => c.status === "failing" || c.status === "pending").length;
-  const run = async () => {
-    setBusy(true);
-    try {
+  const run = () =>
+    act(later ? "Couldn't turn on auto-merge" : "Couldn't merge", async () => {
       await rpc.call(later ? "pr_auto_merge" : "pr_merge", { prId: detail.id, headOid: detail.headOid, method });
       toast.success(later ? "GitHub will merge it when it's ready" : "Pull request merged");
       onDone();
-    } catch (cause) {
-      toast.error(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setBusy(false);
       setConfirming(false);
-    }
-  };
+    });
   return confirming ? (
     <>
       {later ? (
@@ -2027,13 +2047,22 @@ function MergeButton({ detail, onDone }: { detail: PrDetail; onDone: () => void 
           {optional} optional check{optional === 1 ? " has" : "s have"} not passed
         </span>
       ) : null}
-      <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirming(false)}>
+      <Button
+        size="sm"
+        variant="ghost"
+        disabled={busy}
+        onClick={() => {
+          setConfirming(false);
+          clear();
+        }}
+      >
         Cancel
       </Button>
       <MethodPicker methods={detail.mergeMethods} value={method} onChange={choose} disabled={busy} />
       <Button size="sm" disabled={busy} onClick={() => void run()}>
         {later ? (busy ? "Turning on…" : `${label} when ready`) : busy ? "Merging…" : `Confirm ${label.toLowerCase()}`}
       </Button>
+      <ActionError text={error} className="order-last basis-full text-right" />
     </>
   ) : (
     <Button size="sm" variant={later ? "outline" : "default"} onClick={() => setConfirming(true)}>
