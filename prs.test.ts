@@ -1,7 +1,7 @@
 // Run: node --test prs.test.ts   (Node 22.18+ strips the types itself)
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { canMerge, detailBlockersOf, jiraHref, jiraPrefixes, jiraSite, linkJira, findingsPrompt, fixSubjects, subjectKey, projectFor, linkCandidates, nextCheckMinutes, parsePrsArgs, prForAgent, agentTarget, canSubmitReview, checkOf, failedRunIds, filesHeadOid, fixPrompt, repoOfRemote, matchesSearch, commentRange, commentTarget, fullPatch, prFromUrl, rangeFromSelection, diffWatch, latestChecks, parsePatch, pushText, reviewEvents, stackOf, threadStatus, toDetail, toFiles, toList, toPr, toWatched, withDetails, type AgentThread, type RawDetail, type RawPr, type RawWatchPr, type Thread, type Watched } from "./prs.ts";
+import { canMerge, detailBlockersOf, jiraHref, jiraPrefixes, jiraSite, linkJira, findingsPrompt, fixSubjects, subjectKey, projectFor, linkCandidates, nextCheckMinutes, parsePrsArgs, prForAgent, agentTarget, canSubmitReview, checkOf, canDeleteBranch, failedRunIds, filesHeadOid, fixPrompt, repoOfRemote, matchesSearch, commentRange, commentTarget, fullPatch, prFromUrl, rangeFromSelection, diffWatch, latestChecks, parsePatch, pushText, reviewEvents, stackOf, threadStatus, toDetail, toFiles, toList, toPr, toWatched, withDetails, type AgentThread, type RawDetail, type RawPr, type RawWatchPr, type Thread, type Watched } from "./prs.ts";
 import { detailsQuery, LIST_TABS, listQuery } from "./queries.ts";
 
 test("every tab's request also asks which PRs name you; only open tabs load details", () => {
@@ -605,6 +605,22 @@ test("bb prs: arguments, and only what others can see of a PR", () => {
   const out = prForAgent({ ...d, threads: [...open, { ...open[0]!, isPending: true }] });
   assert.equal(out.unresolvedComments.length, open.length);
   assert.deepEqual(out.failingChecks.map((c) => c.name), ["bad"]);
+});
+
+test("a merged branch can be deleted only while nobody needs it", () => {
+  const b = {
+    state: "MERGED", isCrossRepository: false, headRefName: "feat", headRefOid: "a", baseRefName: "main",
+    headRef: { id: "R", target: { oid: "a" }, associatedPullRequests: { totalCount: 0 } },
+    repository: { nameWithOwner: "o/r", viewerPermission: "WRITE", defaultBranchRef: { name: "main" } },
+  };
+  assert.equal(canDeleteBranch(b), true);
+  for (const change of [
+    { state: "OPEN" }, { state: "CLOSED" }, { isCrossRepository: true }, { headRef: null }, { headRefName: "main" },
+    { headRefName: "release", baseRefName: "release" },
+    { headRef: { ...b.headRef, target: { oid: "newer" } } },
+    { headRef: { ...b.headRef, associatedPullRequests: { totalCount: 1 } } },
+    { repository: { ...b.repository, viewerPermission: "READ" } },
+  ]) assert.equal(canDeleteBranch({ ...b, ...change }), false, JSON.stringify(change));
 });
 
 test("only this repo's failed Actions runs can be restarted, each once", () => {

@@ -1949,6 +1949,44 @@ function UpdateBranchButton({ detail, onDone }: { detail: PrDetail; onDone: () =
   );
 }
 
+/** Tidy up after a merge, with a confirm step; many repos do it by themselves, so this often has nothing to show. */
+function DeleteBranchButton({ detail, onDone }: { detail: PrDetail; onDone: () => void }) {
+  const rpc = useRpc<typeof rpcContract>();
+  const { busy, error, act, clear } = useAction();
+  const [confirming, setConfirming] = useState(false);
+  if (!detail.canDeleteBranch) return null;
+  const run = () =>
+    act("Couldn't delete the branch", async () => {
+      await rpc.call("pr_delete_branch", { prId: detail.id });
+      toast.success(`Deleted ${detail.headRefName}`);
+      onDone();
+      setConfirming(false);
+    });
+  return confirming ? (
+    <>
+      <Button
+        size="sm"
+        variant="ghost"
+        disabled={busy}
+        onClick={() => {
+          setConfirming(false);
+          clear();
+        }}
+      >
+        Cancel
+      </Button>
+      <Button size="sm" variant="destructive" disabled={busy} onClick={() => void run()}>
+        {busy ? "Deleting…" : "Confirm delete branch"}
+      </Button>
+      <ActionError text={error} className="order-last basis-full text-right" />
+    </>
+  ) : (
+    <Button size="sm" variant="outline" onClick={() => setConfirming(true)}>
+      Delete branch
+    </Button>
+  );
+}
+
 const MERGE_LABEL = { MERGE: "Merge", SQUASH: "Squash and merge", REBASE: "Rebase and merge" } as const;
 
 type MergeMethod = PrDetail["mergeMethod"];
@@ -2021,7 +2059,7 @@ function AutoMergeStatus({ detail, onDone }: { detail: PrDetail; onDone: () => v
 }
 
 /** Merge once every required check is green (every check when none is required), with a confirm step; merges the head commit those checks ran on. */
-function MergeButton({ detail, onDone }: { detail: PrDetail; onDone: () => void }) {
+function MergeButton({ detail, onDone }: { detail: PrDetail; onDone: (merged: boolean) => void }) {
   const rpc = useRpc<typeof rpcContract>();
   const { busy, error, act, clear } = useAction();
   const [confirming, setConfirming] = useState(false);
@@ -2035,7 +2073,7 @@ function MergeButton({ detail, onDone }: { detail: PrDetail; onDone: () => void 
     act(later ? "Couldn't turn on auto-merge" : "Couldn't merge", async () => {
       await rpc.call(later ? "pr_auto_merge" : "pr_merge", { prId: detail.id, headOid: detail.headOid, method });
       toast.success(later ? "GitHub will merge it when it's ready" : "Pull request merged");
-      onDone();
+      onDone(!later);
       setConfirming(false);
     });
   return confirming ? (
@@ -2359,6 +2397,13 @@ export function PrDetailView({
   const [tab, setTab] = useState<DetailTab | null>(null);
   const [editing, setEditing] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
+  // The Merge button turns into a tick for a moment.
+  const [justMerged, setJustMerged] = useState(false);
+  useEffect(() => {
+    if (!justMerged) return;
+    const timer = window.setTimeout(() => setJustMerged(false), 2_000);
+    return () => clearTimeout(timer);
+  }, [justMerged]);
   const [linking, setLinking] = useState(false);
   const [batch, setBatch] = useState<string[]>([]);
   const batchContext = useMemo(
@@ -2673,13 +2718,20 @@ export function PrDetailView({
               />
             ) : null}
             {detail ? <UpdateBranchButton detail={detail} onDone={loadSoon} /> : null}
+            {detail ? <DeleteBranchButton detail={detail} onDone={load} /> : null}
             {detail ? <AutoMergeStatus detail={detail} onDone={load} /> : null}
-            {detail ? (
+            {justMerged ? (
+              <span className={cn("inline-flex h-8 items-center gap-1.5 px-3 text-xs font-medium", TONE_TEXT.merged)}>
+                <Icon name="Check" className="size-3.5" aria-hidden />
+                Merged
+              </span>
+            ) : detail ? (
               <MergeButton
                 // A PR that turns ready mid-confirm starts over, so one click never means the other action.
                 key={canMerge(detail) ? "now" : "later"}
                 detail={detail}
-                onDone={() => {
+                onDone={(merged) => {
+                  setJustMerged(merged);
                   load();
                   onStateChanged();
                 }}

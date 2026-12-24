@@ -89,6 +89,8 @@ beside the title edits it, when GitHub lets you. **Previous** and **Next** step 
   request (with a confirm step) or **reopen** a closed one.
 - **Merge when ready** tells GitHub to merge a blocked pull request once its rules are met (with a confirm step), in
   repos that allow auto-merge; you can cancel it.
+- **Delete branch** on a merged pull request removes its branch (with a confirm step), unless the branch changed since,
+  has a new pull request, or another open one is based on it.
 - **Update branch** merges the base branch into the pull request's (with a confirm step), when GitHub allows it.
 - **Re-run failed jobs** on the Checks tab restarts the failed GitHub Actions jobs.
 - Once every required check is green (every check when none is required), no review is missing or asks for

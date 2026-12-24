@@ -78,13 +78,15 @@ const COMMENT = "id viewerCanDelete author { login avatarUrl(size: 64) } body cr
 
 // shortcut: first 100 threads, 50 comments per thread, last 100 comments and
 // 50 reviews; paginate if a PR ever outgrows that.
+const BRANCH = "state isCrossRepository headRefName headRefOid baseRefName headRef { id target { oid } associatedPullRequests(states: OPEN) { totalCount } }";
+
 export const PR_DETAIL_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
   viewer { login }
   repository(owner: $owner, name: $name) { pullRequest(number: $number) {
-    id number title url isDraft state createdAt body changedFiles additions deletions viewerCanUpdate
-    author { login avatarUrl(size: 64) } headRefName headRefOid baseRefName reviewDecision mergeable mergeStateStatus viewerCanUpdateBranch
+    id number title url isDraft createdAt body changedFiles additions deletions viewerCanUpdate
+    author { login avatarUrl(size: 64) } ${BRANCH} reviewDecision mergeable mergeStateStatus viewerCanUpdateBranch
     viewerCanEnableAutoMerge viewerCanDisableAutoMerge autoMergeRequest { mergeMethod }
-    repository { nameWithOwner defaultBranchRef { name } viewerDefaultMergeMethod squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed } ${STACK}
+    repository { nameWithOwner viewerPermission defaultBranchRef { name } viewerDefaultMergeMethod squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed } ${STACK}
     reviewThreads(first: 100) { nodes {
       id isResolved isOutdated viewerCanResolve viewerCanUnresolve path line originalLine startLine diffSide resolvedBy { login }
       comments(first: 50) { nodes { ${COMMENT} diffHunk state } }
@@ -211,6 +213,13 @@ export const DISABLE_AUTO_MERGE_MUTATION = `mutation($prId: ID!) {
 export const UPDATE_BRANCH_MUTATION = `mutation($prId: ID!, $headOid: GitObjectID!) {
   updatePullRequestBranch(input: { pullRequestId: $prId, expectedHeadOid: $headOid, updateMethod: MERGE }) { pullRequest { state } }
 }`;
+
+/** The branch as it is now, to check again right before deleting it. */
+export const BRANCH_QUERY = `query($prId: ID!) {
+  node(id: $prId) { ... on PullRequest { ${BRANCH} repository { nameWithOwner viewerPermission defaultBranchRef { name } } } }
+}`;
+
+export const DELETE_BRANCH_MUTATION = `mutation($refId: ID!) { deleteRef(input: { refId: $refId }) { clientMutationId } }`;
 
 export const DRAFT_PR_MUTATION = `mutation($prId: ID!) {
   convertPullRequestToDraft(input: { pullRequestId: $prId }) { pullRequest { state } }

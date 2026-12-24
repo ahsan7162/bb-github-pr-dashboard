@@ -486,6 +486,8 @@ export interface PrDetail {
   autoMerge: boolean;
   canEnableAutoMerge: boolean;
   canDisableAutoMerge: boolean;
+  /** Merged, and its branch is still there, unchanged and yours to delete. */
+  canDeleteBranch: boolean;
   /** Description first, then comments and reviews, oldest first. */
   timeline: TimelineEntry[];
   /** Unresolved first, in GitHub's order within each group. */
@@ -507,6 +509,24 @@ export interface PrDetail {
 }
 
 
+export interface RawBranch {
+  state: string;
+  isCrossRepository?: boolean;
+  headRefName: string;
+  headRefOid?: string;
+  baseRefName: string;
+  headRef?: { id: string; target: { oid: string } | null; associatedPullRequests: { totalCount: number } } | null;
+  repository: { nameWithOwner: string; viewerPermission?: string | null; defaultBranchRef?: { name: string } | null };
+}
+
+/** Never a fork's or the default branch, nor one that moved or got a new PR since the merge: that is someone's new work. */
+export function canDeleteBranch(raw: RawBranch): boolean {
+  return raw.state === "MERGED" && raw.isCrossRepository === false && !!raw.headRef &&
+    raw.headRef.target?.oid === raw.headRefOid && raw.headRef.associatedPullRequests.totalCount === 0 &&
+    raw.headRefName !== raw.repository.defaultBranchRef?.name && raw.headRefName !== raw.baseRefName &&
+    ["WRITE", "MAINTAIN", "ADMIN"].includes(raw.repository.viewerPermission ?? "");
+}
+
 type RawAuthor = { login: string; avatarUrl?: string } | null;
 interface RawComment {
   id?: string;
@@ -524,6 +544,8 @@ export interface RawDetail {
   changedFiles?: number;
   mergeStateStatus?: string;
   viewerCanUpdateBranch?: boolean;
+  isCrossRepository?: boolean;
+  headRef?: RawBranch["headRef"];
   viewerCanEnableAutoMerge?: boolean;
   viewerCanDisableAutoMerge?: boolean;
   autoMergeRequest?: { mergeMethod: string } | null;
@@ -543,7 +565,7 @@ export interface RawDetail {
   baseRefName: string;
   reviewDecision: string | null;
   mergeable: string;
-  repository: { nameWithOwner: string; defaultBranchRef?: { name: string } | null; viewerDefaultMergeMethod?: MergeMethod; squashMergeAllowed?: boolean; mergeCommitAllowed?: boolean; rebaseMergeAllowed?: boolean};
+  repository: { nameWithOwner: string; defaultBranchRef?: { name: string } | null; viewerPermission?: string | null; viewerDefaultMergeMethod?: MergeMethod; squashMergeAllowed?: boolean; mergeCommitAllowed?: boolean; rebaseMergeAllowed?: boolean};
   reviewThreads: {
     nodes: {
       id?: string;
@@ -693,6 +715,7 @@ export function toDetail(raw: RawDetail, viewer = ""): PrDetail {
     autoMerge: raw.autoMergeRequest != null,
     canEnableAutoMerge: raw.viewerCanEnableAutoMerge ?? false,
     canDisableAutoMerge: raw.viewerCanDisableAutoMerge ?? false,
+    canDeleteBranch: canDeleteBranch(raw),
     timeline,
     // Array sort is stable, so GitHub's order survives within each group.
     threads: threads.sort((a, b) => Number(a.isResolved) - Number(b.isResolved)),

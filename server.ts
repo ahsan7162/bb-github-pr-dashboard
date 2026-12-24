@@ -18,6 +18,7 @@ import { z } from "zod";
 import {
   agentTarget,
   linkCandidates,
+  canDeleteBranch,
   canSubmitReview,
   ALERTS_NEW,
   ALERTS_SEEN,
@@ -35,6 +36,7 @@ import {
   toWatched,
   withDetails,
   type Alert,
+  type RawBranch,
   type RawDetail,
   type RawPr,
   type RawSearch,
@@ -52,6 +54,8 @@ import {
   READY_PR_MUTATION,
   MERGE_PR_MUTATION,
   REOPEN_PR_MUTATION,
+  BRANCH_QUERY,
+  DELETE_BRANCH_MUTATION,
   DISABLE_AUTO_MERGE_MUTATION,
   ENABLE_AUTO_MERGE_MUTATION,
   UPDATE_BRANCH_MUTATION,
@@ -142,6 +146,7 @@ const detailSchema = z.object({
   autoMerge: z.boolean(),
   canEnableAutoMerge: z.boolean(),
   canDisableAutoMerge: z.boolean(),
+  canDeleteBranch: z.boolean(),
   timeline: z.array(commentSchema.extend({ reviewState: z.string().nullable() })),
   commits: z.array(
     z.object({
@@ -372,6 +377,8 @@ export const rpcContract = defineRpcContract({
     output: z.object({ ok: z.literal(true) }),
   },
   pr_auto_merge_cancel: { input: z.object({ prId: nodeId }).strict(), output: z.object({ ok: z.literal(true) }) },
+  /** Deletes a merged PR's branch, after checking again that nobody still needs it. */
+  pr_delete_branch: { input: z.object({ prId: nodeId }).strict(), output: z.object({ ok: z.literal(true) }) },
   /** Merges the base branch into the PR's; refused if someone pushed since the page loaded. */
   pr_update_branch: {
     input: z.object({ prId: nodeId, headOid: z.string().regex(/^[0-9a-f]{40}$/, "Expected a commit id") }).strict(),
@@ -909,6 +916,15 @@ export default async function plugin(bb: BbPluginApi) {
     },
     pr_auto_merge_cancel: async ({ prId }) => {
       await graphql(DISABLE_AUTO_MERGE_MUTATION, { prId }, { mutation: true });
+      return { ok: true as const };
+    },
+    pr_delete_branch: async ({ prId }) => {
+      const { node } = await graphql<{ node: RawBranch | null }>(BRANCH_QUERY, { prId });
+      if (!node?.headRef || !canDeleteBranch(node)) throw new Error("the branch changed, is in use again or is already gone");
+      const based = await github(`/repos/${node.repository.nameWithOwner}/pulls?state=open&per_page=1&base=${encodeURIComponent(node.headRefName)}`);
+      const [other] = (await based.json()) as { number: number }[];
+      if (other) throw new Error(`#${other.number} is still based on it`);
+      await graphql(DELETE_BRANCH_MUTATION, { refId: node.headRef.id }, { mutation: true });
       return { ok: true as const };
     },
     pr_update_branch: async ({ prId, headOid }) => {
