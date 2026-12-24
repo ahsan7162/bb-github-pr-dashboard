@@ -144,21 +144,49 @@ interface ComposerAction {
   onSubmit: (body: string) => Promise<void>;
 }
 
+/**
+ * Unsent text, kept on this computer until you send or cancel it.
+ * shortcut: drafts you never come back to stay in localStorage; expire them if they ever add up.
+ */
+function useDraft(key: string): [string, (text: string) => void] {
+  const storageKey = `bb-github-pr-dashboard:draft:${key}`;
+  const [draft, setDraft] = useState(() => {
+    try {
+      return localStorage.getItem(storageKey) ?? "";
+    } catch {
+      return "";
+    }
+  });
+  const save = (text: string) => {
+    setDraft(text);
+    try {
+      if (text) localStorage.setItem(storageKey, text);
+      else localStorage.removeItem(storageKey);
+    } catch {
+      // storage can be unavailable or full; the text then lasts until you leave
+    }
+  };
+  return [draft, save];
+}
+
 /** A comment box: keeps the draft until GitHub confirms, and blocks double sends. ⌘↵ runs the first action. */
 function Composer({
+  draftKey,
   label,
   placeholder,
   actions,
   onCancel,
   autoFocus,
 }: {
+  /** Where unsent text is kept: one per place you can write. */
+  draftKey: string;
   label: string;
   placeholder: string;
   actions: ComposerAction[];
   onCancel?: () => void;
   autoFocus?: boolean;
 }) {
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useDraft(draftKey);
   const [sending, setSending] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const send = async (action: ComposerAction) => {
@@ -202,7 +230,15 @@ function Composer({
         <span className="text-xs text-muted-foreground">Markdown, ⌘↵ to send. Posts as you on GitHub.</span>
         <div className="ml-auto flex gap-2">
           {onCancel ? (
-            <Button size="sm" variant="ghost" onClick={onCancel} disabled={sending !== null}>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                setDraft("");
+                onCancel();
+              }}
+              disabled={sending !== null}
+            >
               Cancel
             </Button>
           ) : null}
@@ -687,6 +723,7 @@ function FileDiff({
           <div className="border-y border-border bg-muted/30 p-4">
             <Composer
               key={`${range.start?.side}${range.start?.line}-${range.side}${range.line}`}
+              draftKey={`line:${review.prId}:${file.path}:${range.start?.side ?? ""}${range.start?.line ?? ""}-${range.side}${range.line}`}
               label={`Comment on ${file.path} ${rangeText(range)}`}
               placeholder={
                 range.start
@@ -801,7 +838,7 @@ function ReviewBar({
   const rpc = useRpc<typeof rpcContract>();
   const [open, setOpen] = useState(false);
   const [event, setEvent] = useState<ReviewEvent>("COMMENT");
-  const [body, setBody] = useState("");
+  const [body, setBody] = useDraft(`review:${prId}`);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
@@ -1261,6 +1298,7 @@ function ThreadCard({
         ))}
         {replying ? (
           <Composer
+            draftKey={`reply:${thread.id}`}
             label={`Reply on ${thread.path}`}
             placeholder="Write a reply…"
             autoFocus
@@ -1462,6 +1500,7 @@ function ConversationTab({
         <section aria-label="Add a comment" className="space-y-3 rounded-[var(--prd-radius-panel)] border border-border p-4">
           <h4 className="text-xs font-semibold">Add a comment</h4>
           <Composer
+            draftKey={`comment:${subjectId}`}
             label="Comment on this pull request"
             placeholder="Leave a comment…"
             actions={[
