@@ -32,11 +32,16 @@ import {
   blockerTone,
   detailSteps,
   commitsSinceReview,
+  gist,
   leadBlocker,
+  nextMoves,
   prSteps,
   saidByStops,
+  storyOf,
+  type Move,
+  type StoryStep,
   type ReviewEvent,
-  type CheckDetail, type Comment, type Pr, type PrCommit, type PrDetail, type Reviewer, type PrFile, type Thread, type TimelineEntry } from "./prs";
+  type CheckDetail, type Comment, type Pr, type PrCommit, type PrDetail, type Reviewer, type PrFile, type Thread } from "./prs";
 import {
   Avatar,
   EmptyState,
@@ -1541,137 +1546,470 @@ function ThreadsTab({
 
 // ---- Overview: the description, then comments and reviews ----
 
-function ConversationTab({
-  timeline,
-  prUrl,
-  subjectId,
-  body,
-  canEdit,
-  onPosted,
-}: {
-  timeline: TimelineEntry[];
-  prUrl: string;
-  subjectId: string;
-  body: string;
-  canEdit: boolean;
-  onPosted: () => void;
-}) {
-  const rpc = useRpc<typeof rpcContract>();
-  const [editing, setEditing] = useState(false);
-  useEffect(() => setEditing(false), [subjectId]);
-  const description = timeline.find((e) => e.url === prUrl);
-  const activity = timeline.filter((e) => e !== description);
+/** Long text folds behind "Show more". Tabbing into the hidden part opens it. */
+function Fold({ max, children }: { max: number; children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [long, setLong] = useState(false);
+  const [open, setOpen] = useState(false);
+  useLayoutEffect(() => {
+    const text = box.current?.firstElementChild;
+    if (!text) return;
+    // A little too long shows whole: the button would take as much room.
+    const measure = () => setLong(text.clientHeight > max * 1.25);
+    measure();
+    const sizes = new ResizeObserver(measure);
+    sizes.observe(text);
+    return () => sizes.disconnect();
+  }, [max]);
+  const folded = long && !open;
   return (
-    // A conversation is prose: keep its lines readable on wide tabs.
-    <div className="max-w-4xl space-y-8">
-      {editing ? (
-        <section aria-label="Edit the description" className="rounded-[var(--prd-radius-panel)] border border-border bg-muted/30 p-5">
-          <InlineEdit
-            key={subjectId}
-            value={body}
-            label="Description"
-            multiline
-            placeholder="Describe the change (Markdown)"
-            onCancel={() => setEditing(false)}
-            onSave={async (next) => {
-              await rpc.call("pr_edit", { prId: subjectId, body: next });
-              toast.success("Description updated");
-              setEditing(false);
-              onPosted();
-            }}
-          />
-        </section>
-      ) : description ? (
-        <section aria-label="Description" className="relative space-y-3 overflow-hidden rounded-[var(--prd-radius-panel)] border border-border bg-muted/30 p-5">
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <Avatar login={description.author} url={description.avatarUrl} size={20} />
-            <span className="font-semibold">{description.author}</span>
-            <span className="text-muted-foreground">opened this pull request</span>
-            <UrlLink href={description.url} className="text-muted-foreground hover:underline">
-              <Ago iso={description.createdAt} />
-            </UrlLink>
-            {canEdit && subjectId ? (
-              <span className="ml-auto">
-                <EditButton label="Edit description" onClick={() => setEditing(true)} />
+    <>
+      <div
+        ref={box}
+        style={folded ? { maxHeight: max } : undefined}
+        className={cn("scroll-mt-6", folded && "overflow-hidden [mask-image:linear-gradient(to_bottom,black_65%,transparent)]")}
+        onFocus={(e) => {
+          if (e.target.matches(":focus-visible")) setOpen(true);
+        }}
+      >
+        <div>{children}</div>
+      </div>
+      {long ? (
+        <Button
+          size="sm"
+          variant="ghost"
+          aria-expanded={open}
+          className="-ml-2"
+          onClick={() => {
+            setOpen(!open);
+            // Folding from the end of a long text would leave you far below it.
+            if (open && box.current && box.current.getBoundingClientRect().top < 0) box.current.scrollIntoView({ block: "start" });
+          }}
+        >
+          <Icon name="ChevronDown" className={cn("size-3.5 transition-transform duration-[var(--prd-expand)] ease-[var(--prd-spring)]", open && "rotate-180")} aria-hidden />
+          {open ? "Show less" : "Show more"}
+        </Button>
+      ) : null}
+    </>
+  );
+}
+
+const MOVE_ICON: Record<Move["kind"], string> = {
+  branch: "GitBranch",
+  check: "CircleX",
+  thread: "MessageSquare",
+  review: "Eye",
+  commits: "GitBranch",
+  draft: "GitPullRequestDraft",
+  merge: "GitMerge",
+};
+const MOVES_SHOWN = 5;
+
+function MoveList({ moves, faces, onGo }: { moves: Move[]; faces: ReadonlyMap<string, string | null>; onGo: (go: NonNullable<Move["go"]>) => void }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? moves : moves.slice(0, MOVES_SHOWN);
+  return (
+    <ul className="-mx-2">
+      {shown.map((move, i) => {
+        const { go } = move;
+        const Tag = go ? "button" : "div";
+        const face = move.who !== undefined && faces.has(move.who);
+        return (
+          <li key={move.id} data-glide={move.id} style={stagger(i)} className={RISE}>
+            <Tag
+              {...(go ? { type: "button" as const, onClick: () => onGo(go) } : null)}
+              className={cn(
+                "group/move flex w-full items-start gap-3 rounded-[var(--prd-radius-panel)] p-2 text-left outline-none",
+                go && "transition-colors duration-[var(--prd-hover)] hover:bg-foreground/5 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+              )}
+            >
+              {face ? (
+                <Avatar login={move.who!} url={faces.get(move.who!) ?? null} size={32} />
+              ) : (
+                <span
+                  aria-hidden
+                  className={cn(
+                    "relative grid size-8 shrink-0 place-items-center overflow-hidden rounded-full transition-transform duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] motion-reduce:transition-none",
+                    go && "group-hover/move:-rotate-6 group-hover/move:scale-110",
+                    TONE_TEXT[move.tone],
+                  )}
+                >
+                  <span className="absolute inset-0 bg-current opacity-10" />
+                  <Icon name={move.kind === "check" && move.tone !== "bad" ? "Clock" : MOVE_ICON[move.kind]} className="relative size-4" />
+                </span>
+              )}
+              <span className="min-w-0 flex-1 self-center">
+                <span className="block break-words text-sm font-medium">{move.text}</span>
+                {move.where || move.detail ? (
+                  <span className="line-clamp-2 break-words text-xs text-muted-foreground">
+                    {move.where ? <span className="mr-1.5 font-mono text-foreground/80">{move.where}</span> : null}
+                    {move.detail}
+                  </span>
+                ) : null}
               </span>
-            ) : null}
-          </div>
-          <Body content={description.body} />
-        </section>
-      ) : (
-        <div className="flex items-center gap-2 text-sm text-muted-foreground">
-          No description.
-          {canEdit && subjectId ? (
-            <Button size="sm" variant="ghost" onClick={() => setEditing(true)}>
-              Add one
-            </Button>
-          ) : null}
-        </div>
-      )}
-      <section aria-label="Activity" className="space-y-4">
-        <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Activity</h3>
-        {activity.length === 0 ? (
-          <EmptyState icon="MessageSquare">No comments or reviews yet.</EmptyState>
+              {go ? (
+                <Icon
+                  name="ArrowRight"
+                  className="size-3.5 shrink-0 self-center text-muted-foreground opacity-50 transition-[translate,opacity] duration-200 group-hover/move:translate-x-0.5 group-hover/move:opacity-100 motion-reduce:transition-none"
+                  aria-hidden
+                />
+              ) : null}
+            </Tag>
+          </li>
+        );
+      })}
+      {moves.length > MOVES_SHOWN ? (
+        <li>
+          <Button size="sm" variant="ghost" aria-expanded={all} onClick={() => setAll(!all)}>
+            {all ? "Show fewer" : `Show ${moves.length - MOVES_SHOWN} more`}
+          </Button>
+        </li>
+      ) : null}
+    </ul>
+  );
+}
+
+/** What the PR waits for: from you first, then from everyone else. */
+function Moves({ pr, onGo }: { pr: PrDetail; onGo: (go: NonNullable<Move["go"]>) => void }) {
+  const { yours, others } = nextMoves(pr);
+  const glide = useGlide<HTMLDivElement>();
+  const faces = new Map([
+    ...pr.threads.flatMap((t) => t.comments.map((c) => [c.author, c.avatarUrl] as const)),
+    ...pr.reviewers.map((v) => [v.name, v.avatarUrl] as const),
+    [pr.author, pr.authorAvatarUrl] as const,
+  ]);
+  return (
+    <div ref={glide} className="space-y-4">
+      <section aria-label="Your move" className="relative isolate space-y-2 rounded-[var(--prd-radius-panel)] border border-border p-4">
+        <Tint tone={yours[0]?.tone ?? "good"} />
+        <h3 className="flex items-center gap-2 text-base font-semibold">
+          Your move
+          {yours.length > 0 ? <span className="rounded-full bg-foreground/10 px-1.5 text-xs tabular-nums">{yours.length}</span> : null}
+        </h3>
+        {yours.length > 0 ? (
+          <MoveList moves={yours} faces={faces} onGo={onGo} />
         ) : (
-          <Timeline timeline={activity} onDeleted={onPosted} />
+          <p className="flex items-center gap-3 text-sm text-muted-foreground">
+            <Icon name="CircleCheck" className="size-5 shrink-0 text-success" aria-hidden />
+            Nothing for you to do right now.
+          </p>
         )}
       </section>
-      {subjectId ? (
-        <section aria-label="Add a comment" className="space-y-3 rounded-[var(--prd-radius-panel)] border border-border p-4">
-          <h4 className="text-xs font-semibold">Add a comment</h4>
-          <Composer
-            draftKey={`comment:${subjectId}`}
-            label="Comment on this pull request"
-            placeholder="Leave a comment…"
-            actions={[
-              {
-                label: "Comment",
-                onSubmit: async (body) => {
-                  await rpc.call("pr_comment", { subjectId, body });
-                  toast.success("Comment posted");
-                  onPosted();
-                },
-              },
-            ]}
-          />
+      {others.length > 0 ? (
+        <section aria-label="Waiting on others" className="space-y-2 rounded-[var(--prd-radius-panel)] border border-border p-4">
+          <h3 className="text-base font-semibold">Waiting on others</h3>
+          <MoveList moves={others} faces={faces} onGo={onGo} />
         </section>
       ) : null}
     </div>
   );
 }
 
-function Timeline({ timeline, onDeleted }: { timeline: TimelineEntry[]; onDeleted: () => void }) {
+function ConversationTab({
+  pr,
+  end,
+  onGo,
+  onPosted,
+}: {
+  pr: PrDetail;
+  /** When it was merged or closed; only the list knows. */
+  end: string | null;
+  onGo: (go: NonNullable<Move["go"]>) => void;
+  onPosted: () => void;
+}) {
+  const rpc = useRpc<typeof rpcContract>();
+  const { id: subjectId, canEdit } = pr;
+  const [editing, setEditing] = useState(false);
+  useEffect(() => setEditing(false), [subjectId]);
+  const description = pr.timeline.find((e) => e.url === pr.url);
+  const open = pr.state === "OPEN";
   return (
-    <ol className="relative space-y-6 before:absolute before:bottom-0 before:left-4 before:top-0 before:w-px before:bg-border">
-      {timeline.map((entry) => {
-        const review = entry.reviewState ? REVIEW[entry.reviewState] : undefined;
-        return (
-          <li key={entry.url} className="relative flex gap-3">
-            <span className="relative z-10 rounded-full ring-4 ring-background">
-              <Avatar login={entry.author} url={entry.avatarUrl} size={32} />
-            </span>
-            <div className="min-w-0 flex-1 space-y-2 pt-1.5">
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-                <span className="font-semibold">{entry.author}</span>
-                {review ? (
-                  <span className={cn("inline-flex items-center gap-1", TONE_TEXT[review.tone])}>
-                    <Icon name={review.icon} className="size-3.5" aria-hidden />
-                    {review.verb}
-                  </span>
-                ) : (
-                  <span className="text-muted-foreground">commented</span>
-                )}
-                <UrlLink href={entry.url} className="text-muted-foreground hover:underline">
-                  <Ago iso={entry.createdAt} />
+    <div className={cn("grid gap-6", open && "@5xl:grid-cols-[minmax(0,56rem)_20rem] @5xl:gap-8")}>
+      {open ? (
+        <div className="@5xl:sticky @5xl:top-3 @5xl:order-last @5xl:max-h-[calc(100dvh-6rem)] @5xl:self-start @5xl:overflow-y-auto">
+          <Moves pr={pr} onGo={onGo} />
+        </div>
+      ) : null}
+      {/* A conversation is prose: keep its lines readable on wide tabs. */}
+      <div className="min-w-0 max-w-4xl space-y-8">
+        {editing ? (
+          <section aria-label="Edit the description" className="rounded-[var(--prd-radius-panel)] border border-border bg-muted/30 p-5">
+            <InlineEdit
+              key={subjectId}
+              value={pr.body}
+              label="Description"
+              multiline
+              placeholder="Describe the change (Markdown)"
+              onCancel={() => setEditing(false)}
+              onSave={async (next) => {
+                await rpc.call("pr_edit", { prId: subjectId, body: next });
+                toast.success("Description updated");
+                setEditing(false);
+                onPosted();
+              }}
+            />
+          </section>
+        ) : description ? (
+          <section aria-label="Description" className="relative space-y-4 rounded-[var(--prd-radius-panel)] border border-border bg-muted/30 p-5">
+            <div className="flex items-center gap-3">
+              <Avatar login={description.author} url={description.avatarUrl} size={36} />
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-semibold">{description.author}</p>
+                <UrlLink href={description.url} className="text-xs text-muted-foreground hover:underline">
+                  opened this <Ago iso={description.createdAt} />
                 </UrlLink>
-                {review ? null : <DeleteComment comment={entry} kind="issue" onDeleted={onDeleted} />}
               </div>
-              {entry.body.trim() ? <Body content={entry.body} /> : null}
+              {canEdit && subjectId ? <EditButton label="Edit description" onClick={() => setEditing(true)} /> : null}
             </div>
-          </li>
-        );
-      })}
-    </ol>
+            <Fold max={420}>
+              <Body content={description.body} />
+            </Fold>
+          </section>
+        ) : (
+          <div className="flex items-center gap-2 rounded-[var(--prd-radius-panel)] border border-dashed border-border px-5 py-4 text-sm text-muted-foreground">
+            No description.
+            {canEdit && subjectId ? (
+              <Button size="sm" variant="ghost" onClick={() => setEditing(true)}>
+                Add one
+              </Button>
+            ) : null}
+          </div>
+        )}
+        <Story pr={pr} end={end} onGo={onGo} onDeleted={onPosted} />
+        {subjectId ? (
+          <section aria-label="Add a comment" className="flex gap-4">
+            <Avatar login={pr.viewer} url={faceOf(pr, pr.viewer)} size={32} />
+            <div className="min-w-0 flex-1 space-y-3 rounded-[var(--prd-radius-panel)] rounded-tl-sm border border-border p-4">
+              <h4 className="text-sm font-semibold">Add a comment</h4>
+              <Composer
+                draftKey={`comment:${subjectId}`}
+                label="Comment on this pull request"
+                placeholder="Leave a comment…"
+                actions={[
+                  {
+                    label: "Comment",
+                    onSubmit: async (body) => {
+                      await rpc.call("pr_comment", { subjectId, body });
+                      toast.success("Comment posted");
+                      onPosted();
+                    },
+                  },
+                ]}
+              />
+            </div>
+          </section>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+/** Someone's picture, from anything they did on this PR. */
+function faceOf(pr: PrDetail, login: string): string | null {
+  if (login === pr.author) return pr.authorAvatarUrl;
+  const seen = [...pr.timeline, ...pr.threads.flatMap((t) => t.comments), ...pr.commits].find((c) => c.author === login);
+  return (seen ?? pr.reviewers.find((v) => v.name === login))?.avatarUrl ?? null;
+}
+
+type StoryFilter = "all" | StoryStep["kind"];
+const STORY_FILTERS: { id: StoryFilter; label: string; icon: string }[] = [
+  { id: "all", label: "Everything", icon: "Layers" },
+  { id: "comment", label: "Comments", icon: "MessageSquare" },
+  { id: "review", label: "Reviews", icon: "Eye" },
+  { id: "commits", label: "Commits", icon: "GitBranch" },
+];
+/** Commits shown in one step; the Commits tab has the rest. */
+const COMMITS_SHOWN = 4;
+
+function Story({ pr, end, onGo, onDeleted }: { pr: PrDetail; end: string | null; onGo: (go: NonNullable<Move["go"]>) => void; onDeleted: () => void }) {
+  const story = useMemo(() => storyOf(pr), [pr]);
+  const [picked, setFilter] = useState<StoryFilter>("all");
+  const kinds = new Set(story.map((s) => s.kind));
+  // A reload can remove the last step of the picked kind, and its filter with it.
+  const filter = picked !== "all" && kinds.has(picked) && kinds.size > 1 ? picked : "all";
+  const shown = filter === "all" ? story : story.filter((s) => s.kind === filter);
+  const state = prState(pr);
+  return (
+    <section aria-label="Activity" className="space-y-5">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+        <h3 className="text-base font-semibold">Activity</h3>
+        {kinds.size > 1 ? (
+          <Segmented
+            label="Show activity"
+            value={filter}
+            onChange={setFilter}
+            options={STORY_FILTERS.filter((f) => f.id === "all" || kinds.has(f.id)).map((f) => ({
+              ...f,
+              count: f.id === "all" ? undefined : story.reduce((n, s) => (s.kind !== f.id ? n : n + (s.kind === "commits" ? s.commits.length : 1)), 0),
+            }))}
+          />
+        ) : null}
+      </div>
+      {story.length === 0 ? (
+        <EmptyState icon="MessageSquare">No comments, reviews or commits yet.</EmptyState>
+      ) : (
+        // Keyed, so a filter's steps arrive as a new list.
+        <ol key={filter} className="relative space-y-6 before:absolute before:bottom-4 before:left-4 before:top-4 before:w-px before:bg-border">
+          {shown.map((step, i) => (
+            <li key={step.id} style={stagger(i)} className={cn("relative flex gap-4", RISE)}>
+              <StoryNode step={step} />
+              <div className="min-w-0 flex-1 space-y-2 pt-1.5">
+                <StoryStepBody step={step} prUrl={pr.url} onGo={onGo} onDeleted={onDeleted} />
+              </div>
+            </li>
+          ))}
+          {pr.state !== "OPEN" && filter === "all" ? (
+            <li style={stagger(shown.length)} className={cn("relative flex items-center gap-4", RISE)}>
+              <span className={cn("relative z-10 grid size-8 shrink-0 place-items-center rounded-full bg-background ring-4 ring-background", TONE_TEXT[state.tone])} aria-hidden>
+                <span className="absolute inset-0 rounded-full bg-current opacity-15" />
+                <Icon name={state.icon} className="relative size-4" />
+              </span>
+              <p className="text-sm font-semibold">
+                <span className={TONE_TEXT[state.tone]}>{state.label === "Merged" ? `Merged into ${pr.baseRefName}` : "Closed without merging"}</span>
+                {end ? <span className="ml-2 text-xs font-normal text-muted-foreground"><Ago iso={end} /></span> : null}
+              </p>
+            </li>
+          ) : null}
+        </ol>
+      )}
+    </section>
+  );
+}
+
+/** The step's face: who did it, with a small badge for what it was. */
+function StoryNode({ step }: { step: StoryStep }) {
+  const review = step.kind === "review" ? REVIEW[step.entry?.reviewState ?? "COMMENTED"] : undefined;
+  const icon = step.kind === "commits" ? "GitBranch" : review?.icon;
+  return (
+    <span className="relative z-10 h-fit shrink-0 rounded-full ring-4 ring-background">
+      <Avatar login={step.author} url={step.avatarUrl} size={32} />
+      {icon ? (
+        <span className={cn("absolute -bottom-1 -right-1 grid size-[18px] place-items-center rounded-full bg-background", TONE_TEXT[review?.tone ?? "neutral"])} aria-hidden>
+          <Icon name={icon} className="size-3.5" />
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+function StoryStepBody({ step, prUrl, onGo, onDeleted }: { step: StoryStep; prUrl: string; onGo: (go: NonNullable<Move["go"]>) => void; onDeleted: () => void }) {
+  const who = (verb: ReactNode, href?: string) => (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+      <span className="font-semibold">{step.author}</span>
+      {verb}
+      {href ? (
+        <UrlLink href={href} className="text-muted-foreground hover:underline">
+          <Ago iso={step.at} />
+        </UrlLink>
+      ) : (
+        <span className="text-muted-foreground">
+          <Ago iso={step.at} />
+        </span>
+      )}
+      {step.kind === "comment" ? <DeleteComment comment={step.entry} kind="issue" onDeleted={onDeleted} /> : null}
+    </div>
+  );
+  const plain = (text: string) => <span className="text-muted-foreground">{text}</span>;
+  if (step.kind === "comment") {
+    return (
+      <>
+        {who(plain("commented"), step.entry.url)}
+        {step.entry.body.trim() ? (
+          <div className="w-fit max-w-full rounded-[var(--prd-radius-panel)] rounded-tl-sm bg-muted/50 px-4 py-3">
+            <Fold max={260}>
+              <Body content={step.entry.body} />
+            </Fold>
+          </div>
+        ) : null}
+      </>
+    );
+  }
+  if (step.kind === "commits") {
+    const { commits } = step;
+    const more = commits.length - COMMITS_SHOWN;
+    return (
+      <>
+        {who(plain(`added ${commits.length === 1 ? "a commit" : `${commits.length} commits`}`))}
+        <ul className="space-y-1.5">
+          {commits.slice(-COMMITS_SHOWN).map((c) => (
+            <li key={c.oid} className="flex items-center gap-2.5 text-sm">
+              <Icon
+                name={c.ci ? STATUS[c.ci].icon : "Minus"}
+                className={cn("size-4 shrink-0", TONE_TEXT[c.ci ? STATUS[c.ci].tone : "neutral"])}
+                aria-label={c.ci ? `CI ${c.ci}` : "No CI"}
+              />
+              <UrlLink href={`${prUrl}/commits/${c.oid}`} title={c.headline} className="min-w-0 truncate hover:underline">
+                {c.headline}
+              </UrlLink>
+            </li>
+          ))}
+        </ul>
+        {more > 0 ? (
+          <Button size="sm" variant="ghost" className="-ml-2" onClick={() => onGo({ tab: "commits" })}>
+            {more} earlier in Commits
+          </Button>
+        ) : null}
+      </>
+    );
+  }
+  const { entry, threads } = step;
+  const review = REVIEW[entry?.reviewState ?? "COMMENTED"] ?? REVIEW.COMMENTED;
+  const body = entry?.body.trim() ? entry.body : null;
+  return (
+    <>
+      {who(
+        entry ? <span className={cn("font-medium", TONE_TEXT[review.tone])}>{review.verb}</span> : plain(threads.length === 1 ? "commented on a line" : `commented on ${threads.length} lines`),
+        entry?.url ?? threads[0]?.comments[0]?.url,
+      )}
+      {body || threads.length > 0 ? (
+        <div className="relative isolate w-fit min-w-[min(100%,20rem)] max-w-full space-y-3 rounded-[var(--prd-radius-panel)] rounded-tl-sm px-4 py-3 ring-1 ring-inset ring-border">
+          <Tint tone={review.tone} />
+          {body ? (
+            <Fold max={260}>
+              <Body content={body} />
+            </Fold>
+          ) : null}
+          {threads.length > 0 ? (
+            <ul className="-mx-2 space-y-0.5">
+              {threads.map((t) => (
+                <li key={t.comments[0].url}>
+                  <LineNote thread={t} onGo={onGo} />
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+/** A line comment inside its review: where, the gist, and whether it is settled. An open one opens in Comments. */
+function LineNote({ thread: t, onGo }: { thread: Thread; onGo: (go: NonNullable<Move["go"]>) => void }) {
+  const go = !t.isResolved && t.id;
+  const Tag = go ? "button" : "div";
+  return (
+    <Tag
+      {...(go ? { type: "button" as const, onClick: () => onGo({ thread: t.id }) } : null)}
+      className={cn(
+        "group/note flex w-full items-start gap-2.5 rounded-[var(--prd-radius-control)] px-2 py-1.5 text-left text-sm outline-none",
+        go && "transition-colors duration-[var(--prd-hover)] hover:bg-foreground/5 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+      )}
+    >
+      <Icon
+        name={t.isResolved ? "CircleCheck" : "MessageSquare"}
+        className={cn("mt-0.5 size-4 shrink-0", TONE_TEXT[t.isResolved ? "good" : "neutral"])}
+        aria-label={t.isResolved ? "Resolved" : "Unresolved"}
+      />
+      <span className={cn("min-w-0 flex-1 break-words", t.isResolved && "text-muted-foreground")}>
+        <span className="mr-2 font-mono text-xs text-muted-foreground" title={t.path}>
+          {t.path.split("/").at(-1)}
+          {t.line ? `:${lineLabel(t)}` : ""}
+        </span>
+        {gist(t.comments[0].body)}
+      </span>
+      {go ? <Icon name="ArrowRight" className="mt-1 size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity duration-200 group-hover/note:opacity-100 group-focus-visible/note:opacity-100" aria-hidden /> : null}
+    </Tag>
   );
 }
 
@@ -3135,7 +3473,12 @@ export function PrDetailView({
               />
             ) : null}
             {activeTab === "conversation" ? (
-              <ConversationTab timeline={detail.timeline} prUrl={detail.url} subjectId={detail.id} body={detail.body} canEdit={detail.canEdit} onPosted={reviewed} />
+              <ConversationTab
+                pr={detail}
+                end={summary?.mergedAt ?? summary?.closedAt ?? null}
+                onGo={(go) => ("tab" in go ? setTab(go.tab) : "thread" in go ? jump(go.thread, "threads") : onOpenPr(repo, go.pr))}
+                onPosted={reviewed}
+              />
             ) : null}
             <BatchBar pr={detail} keys={batch} onClear={() => setBatch([])} />
             </div>
