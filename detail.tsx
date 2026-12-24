@@ -19,6 +19,7 @@ import {
   jiraSite,
   linkJira,
   detailBlockersOf,
+  failedRunIds,
   prPrompts,
   fullPatch,
   parsePatch,
@@ -425,13 +426,43 @@ function AttentionCheck({ check, live }: { check: CheckDetail; live: boolean }) 
   );
 }
 
-function ChecksTab({ checks, live }: { checks: CheckDetail[]; live: boolean }) {
+/** Restarts the failed GitHub Actions jobs; other CI tools are opened from their own link. */
+function RerunButton({ repo, checks, onDone }: { repo: string; checks: CheckDetail[]; onDone: () => void }) {
+  const rpc = useRpc<typeof rpcContract>();
+  const [busy, setBusy] = useState(false);
+  const runIds = failedRunIds(repo, checks);
+  if (runIds.length === 0) return null;
+  const run = async () => {
+    setBusy(true);
+    try {
+      const { started, refused } = await rpc.call("pr_rerun", { repo, runIds });
+      if (started > 0) {
+        toast.success("Failed jobs are restarting");
+        onDone();
+      }
+      if (refused) toast.error(refused);
+    } catch (cause) {
+      toast.error(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Button size="sm" variant="outline" disabled={busy} onClick={() => void run()}>
+      <Icon name="RotateCcw" className="size-3.5" />
+      {busy ? "Restarting…" : "Re-run failed jobs"}
+    </Button>
+  );
+}
+
+function ChecksTab({ repo, checks, live, onRerun }: { repo: string; checks: CheckDetail[]; live: boolean; onRerun: () => void }) {
   if (checks.length === 0) return <EmptyState icon="CircleCheck">No CI checks reported for this PR.</EmptyState>;
   const attention = checks.filter((c) => c.status === "failing" || c.status === "pending");
   const rest = checks.filter((c) => c.status === "passing" || c.status === "skipped");
   return (
     <div className="space-y-6">
       <CheckBar checks={checks} />
+      <RerunButton repo={repo} checks={checks} onDone={onRerun} />
       {attention.length > 0 ? (
         <div className="space-y-2">
           {attention.map((c, i) => (
@@ -2227,6 +2258,13 @@ export function PrDetailView({
     }, LIVE_MS);
     return () => window.clearInterval(timer);
   }, [running, load]);
+  // GitHub starts jobs a moment after it says yes; once they show as running, the timer above takes over.
+  const soon = useRef<number[]>([]);
+  useEffect(() => () => soon.current.forEach(clearTimeout), []);
+  const loadSoon = () => {
+    soon.current.push(...[3_000, 12_000].map((ms) => window.setTimeout(load, ms)));
+    onReviewed();
+  };
   const reviewed = () => {
     load();
     onReviewed();
@@ -2641,7 +2679,7 @@ export function PrDetailView({
             <PrContext.Provider value={detail}>
             <BatchContext.Provider value={batchContext}>
             <div className="min-w-0">
-            {activeTab === "checks" ? <ChecksTab checks={detail.checks} live={running} /> : null}
+            {activeTab === "checks" ? <ChecksTab repo={repo} checks={detail.checks} live={running} onRerun={loadSoon} /> : null}
             {activeTab === "files" ? (
               <FilesTab
                 repo={repo}

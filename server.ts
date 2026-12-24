@@ -343,6 +343,11 @@ export const rpcContract = defineRpcContract({
     input: z.object({ prId: nodeId, action: z.enum(["close", "reopen", "ready", "draft"]) }).strict(),
     output: z.object({ state: z.string() }),
   },
+  /** Restarts the failed jobs of these GitHub Actions runs; `refused` is GitHub's reason when it would not restart one. */
+  pr_rerun: {
+    input: prRef.pick({ repo: true }).extend({ runIds: z.array(z.string().regex(/^\d{1,20}$/, "Expected a run id")).min(1).max(50) }).strict(),
+    output: z.object({ started: z.number(), refused: z.string().nullable() }),
+  },
   pr_merge: {
     input: z
       .object({ prId: nodeId, headOid: z.string().regex(/^[0-9a-f]{40}$/, "Expected a commit id"), method: z.enum(["MERGE", "SQUASH", "REBASE"]) })
@@ -524,7 +529,10 @@ export default async function plugin(bb: BbPluginApi) {
           : GH_LOGGED_OUT,
       });
     }
-    if (!res.ok) throw new Error(`GitHub API returned ${res.status}`);
+    if (!res.ok) {
+      const reason = await res.json().then((b: { message?: unknown } | null) => b?.message, () => null);
+      throw new Error(typeof reason === "string" ? `GitHub: ${reason} (${res.status})` : `GitHub API returned ${res.status}`);
+    }
     return res;
   }
 
@@ -851,6 +859,16 @@ export default async function plugin(bb: BbPluginApi) {
       const pr = Object.values(data)[0]?.pullRequest;
       if (!pr) throw new Error(`GitHub did not change the pull request (${action})`);
       return { state: pr.state };
+    },
+    pr_rerun: async ({ repo, runIds }) => {
+      const results = await Promise.allSettled(
+        runIds.map((id) => github(`/repos/${repo}/actions/runs/${id}/rerun-failed-jobs`, { method: "POST" })),
+      );
+      const failed = results.find((r) => r.status === "rejected");
+      return {
+        started: results.filter((r) => r.status === "fulfilled").length,
+        refused: failed ? (failed.reason instanceof Error ? failed.reason.message : String(failed.reason)) : null,
+      };
     },
     pr_merge: async ({ prId, headOid, method }) => {
       const data = await graphql<{ mergePullRequest: { pullRequest: { state: string } | null } | null }>(

@@ -1,7 +1,7 @@
 // Run: node --test prs.test.ts   (Node 22.18+ strips the types itself)
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { canMerge, detailBlockersOf, jiraHref, jiraPrefixes, jiraSite, linkJira, findingsPrompt, fixSubjects, subjectKey, projectFor, linkCandidates, nextCheckMinutes, parsePrsArgs, prForAgent, agentTarget, canSubmitReview, checkOf, filesHeadOid, fixPrompt, repoOfRemote, matchesSearch, commentRange, commentTarget, fullPatch, prFromUrl, rangeFromSelection, diffWatch, latestChecks, parsePatch, pushText, reviewEvents, stackOf, threadStatus, toDetail, toFiles, toList, toPr, toWatched, withDetails, type AgentThread, type RawDetail, type RawPr, type RawWatchPr, type Thread, type Watched } from "./prs.ts";
+import { canMerge, detailBlockersOf, jiraHref, jiraPrefixes, jiraSite, linkJira, findingsPrompt, fixSubjects, subjectKey, projectFor, linkCandidates, nextCheckMinutes, parsePrsArgs, prForAgent, agentTarget, canSubmitReview, checkOf, failedRunIds, filesHeadOid, fixPrompt, repoOfRemote, matchesSearch, commentRange, commentTarget, fullPatch, prFromUrl, rangeFromSelection, diffWatch, latestChecks, parsePatch, pushText, reviewEvents, stackOf, threadStatus, toDetail, toFiles, toList, toPr, toWatched, withDetails, type AgentThread, type RawDetail, type RawPr, type RawWatchPr, type Thread, type Watched } from "./prs.ts";
 import { detailsQuery, LIST_TABS, listQuery } from "./queries.ts";
 
 test("every tab's request also asks which PRs name you; only open tabs load details", () => {
@@ -605,6 +605,15 @@ test("bb prs: arguments, and only what others can see of a PR", () => {
   const out = prForAgent({ ...d, threads: [...open, { ...open[0]!, isPending: true }] });
   assert.equal(out.unresolvedComments.length, open.length);
   assert.deepEqual(out.failingChecks.map((c) => c.name), ["bad"]);
+});
+
+test("only this repo's failed Actions runs can be restarted, each once", () => {
+  const c = (url: string | null, status: "failing" | "passing" = "failing") => ({ url, status });
+  const run = "https://github.com/o/r/actions/runs/";
+  assert.deepEqual(
+    failedRunIds("O/r", [c(`${run}12/job/1`), c(`${run}12/job/2`), c(`${run}34`), c(`${run}56/job/1`, "passing"), c("https://ci.example/o/r/actions/runs/9"), c("https://github.com/x/y/actions/runs/7"), c(null)]),
+    ["12", "34"],
+  );
 });
 
 test("only required checks decide a merge; with none required, every check does", () => {

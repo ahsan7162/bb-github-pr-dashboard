@@ -224,6 +224,19 @@ export function decidingChecks(checks: CheckDetail[]): CheckDetail[] {
   return required.length > 0 ? required : checks;
 }
 
+/** The GitHub Actions runs of this repo with a failed job, from the checks' links; other CI tools have none. */
+export function failedRunIds(repo: string, checks: Pick<CheckDetail, "status" | "url">[]): string[] {
+  const prefix = `https://github.com/${repo}/actions/runs/`.toLowerCase();
+  return [
+    ...new Set(
+      checks.flatMap((c) => {
+        if (c.status !== "failing" || !c.url?.toLowerCase().startsWith(prefix)) return [];
+        return c.url.slice(prefix.length).match(/^\d+/)?.slice(0, 1) ?? [];
+      }),
+    ),
+  ];
+}
+
 /** The same blockers, from a loaded PR page, so its own Refresh updates them. */
 export function detailBlockersOf(d: PrDetail): string[] {
   const checks = decidingChecks(d.checks);
