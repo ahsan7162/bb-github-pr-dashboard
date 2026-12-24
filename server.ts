@@ -23,6 +23,7 @@ import {
   ALERTS_SEEN,
   diffWatch,
   filesHeadOid,
+  foundPrs,
   pushText,
   toDetail,
   toFiles,
@@ -35,6 +36,7 @@ import {
   type RawSearch,
   type RestFile,
   type RawWatchPr,
+  type SearchNodes,
   type WatchState,
 } from "./prs";
 import {
@@ -578,8 +580,8 @@ export default async function plugin(bb: BbPluginApi) {
       return;
     }
     const ignore = new Set(s.ignoreAuthors.split(",").map((x) => x.trim().toLowerCase()).filter(Boolean));
-    const data = await graphql<{ viewer: { login: string }; open: { nodes: (RawWatchPr | Record<string, never>)[] } }>(WATCH_QUERY);
-    const prs = data.open.nodes.filter((n): n is RawWatchPr => "url" in n).map((n) => toWatched(n, ignore));
+    const data = await graphql<{ viewer: { login: string }; open: { nodes: SearchNodes<RawWatchPr> } }>(WATCH_QUERY);
+    const prs = foundPrs(data.open.nodes).map((n) => toWatched(n, ignore));
     // Keyed by account: switching gh accounts must not look like new failures.
     const saved = await bb.storage.kv.get<{ login: string; state: Record<string, WatchState> }>("watch");
     const prev = saved?.login === data.viewer.login ? saved.state : null;
@@ -611,7 +613,7 @@ export default async function plugin(bb: BbPluginApi) {
       let search = data[tab];
       const query = detailsQuery(tab);
       if (query) {
-        const ids = search.nodes.flatMap((n) => (n.id ? [n.id] : []));
+        const ids = foundPrs(search.nodes).flatMap((n) => (n.id ? [n.id] : []));
         const batches = Array.from({ length: Math.ceil(ids.length / DETAILS_BATCH) }, (_, i) =>
           graphql<{ nodes: (Partial<RawPr> | null)[] }>(query, { ids: ids.slice(i * DETAILS_BATCH, (i + 1) * DETAILS_BATCH) }),
         );

@@ -60,8 +60,8 @@ test("UNKNOWN mergeable, missing checks and pending CI", () => {
   assert.deepEqual(pending.blockers, ["CI running", "Awaiting review"]);
 });
 
-test("merged PRs have no blockers and non-PR search nodes are dropped", () => {
-  const list = toList({ issueCount: 2, nodes: [{ ...base, mergedAt: "2026-10-03T00:00:00Z", isDraft: true }, {}] });
+test("merged PRs have no blockers and empty search nodes are dropped", () => {
+  const list = toList({ issueCount: 2, nodes: [{ ...base, mergedAt: "2026-10-03T00:00:00Z", isDraft: true }, {}, null] });
   assert.equal(list.total, 2);
   assert.equal(list.items.length, 1);
   assert.deepEqual(list.items[0]!.blockers, []);
@@ -69,7 +69,7 @@ test("merged PRs have no blockers and non-PR search nodes are dropped", () => {
 
 test("separately loaded fields join their PR in list order; a PR without them is dropped, not shown as ready", () => {
   const nodes = ["A", "B", "C"].map((id) => ({ ...base, id }));
-  const list = toList(withDetails({ issueCount: 3, nodes: [...nodes, {}] }, [{ id: "C", mergeable: "CONFLICTING" }, null, { id: "A", reviewDecision: "REVIEW_REQUIRED" }]));
+  const list = toList(withDetails({ issueCount: 3, nodes: [...nodes, {}, null] }, [{ id: "C", mergeable: "CONFLICTING" }, null, { id: "A", reviewDecision: "REVIEW_REQUIRED" }]));
   assert.equal(list.total, 3);
   assert.deepEqual(list.items.map((p) => [p.id, p.blockers]), [["A", ["Awaiting review"]], ["C", ["Merge conflicts"]]]);
 });

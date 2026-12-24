@@ -113,9 +113,11 @@ export interface RawPr {
     }[];
   };
 }
+/** Search can return {} for a non-PR, and null for one your login may not read. */
+export type SearchNodes<T> = (T | Record<string, never> | null)[];
 export interface RawSearch {
   issueCount: number;
-  nodes: (RawPr | Record<string, never>)[];
+  nodes: SearchNodes<RawPr>;
   pageInfo?: { hasNextPage: boolean; endCursor: string | null };
 }
 
@@ -240,14 +242,19 @@ export function matchesSearch(pr: Pr, query: string): boolean {
   return words.every((w) => text.includes(w));
 }
 
+/** The PRs in a search's results, without its empty entries. */
+export function foundPrs<T extends { url: string }>(nodes: SearchNodes<T>): T[] {
+  return nodes.filter((n): n is T => n !== null && "url" in n);
+}
+
 /** Adds each PR's separately loaded fields. A PR whose fields did not load is dropped: without them it would look ready to merge. */
 export function withDetails(search: RawSearch, details: (Partial<RawPr> | null)[]): RawSearch {
   const byId = new Map(details.flatMap((d) => (d?.id ? [[d.id, d] as const] : [])));
   return {
     ...search,
-    nodes: search.nodes.flatMap((n) => {
+    nodes: foundPrs(search.nodes).flatMap((n) => {
       const more = n.id ? byId.get(n.id) : undefined;
-      return more ? [{ ...n, ...more } as RawPr] : [];
+      return more ? [{ ...n, ...more }] : [];
     }),
   };
 }
@@ -255,8 +262,7 @@ export function withDetails(search: RawSearch, details: (Partial<RawPr> | null)[
 export function toList(search: RawSearch): PrList {
   return {
     total: search.issueCount,
-    // Search can return non-PR nodes as {} when the fragment does not match.
-    items: search.nodes.filter((n): n is RawPr => "url" in n).map(toPr),
+    items: foundPrs(search.nodes).map(toPr),
   };
 }
 
