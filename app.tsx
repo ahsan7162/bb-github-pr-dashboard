@@ -146,11 +146,17 @@ function usePrs(tab: Tab) {
   const load = useCallback(
     (t: Tab, { forgetOthers = false } = {}) => {
       setLoading(true);
+      if (forgetOthers) {
+        // Now, not when the reply comes: a tab opened in between must load its own list and keep it.
+        const mine = cachedLists[t];
+        cachedLists = mine ? { [t]: mine } : {};
+        setLists(cachedLists);
+      }
       rpc
         .call("prs_list", { tab: t })
         .then(
           (r) => {
-            cachedLists = forgetOthers ? { [t]: r.list } : { ...cachedLists, [t]: r.list };
+            cachedLists = { ...cachedLists, [t]: r.list };
             cachedCounts = r.counts;
             cachedAskedYou = r.askedYou;
             cachedAt = r.fetchedAt;
