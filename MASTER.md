@@ -113,7 +113,8 @@ bb's `Button` keeps bb's radius: it is bb's component.
 | `--prd-spring` | cubic-bezier(0.34, 1.3, 0.64, 1) | arrive, expand; peaks 3% past target |
 
 No stagger. Transform and opacity only. Under `prefers-reduced-motion` every duration is 0ms and
-jumps scroll instantly. Loops only for real loading (refresh spinner, skeleton).
+jumps scroll instantly. Loops only for real loading (refresh spinner, skeleton). They stop under
+reduced motion too (`motion-safe:`).
 
 ## Components and their states
 

@@ -215,7 +215,7 @@ export function Skeleton({ rows = 3 }: { rows?: number }) {
   return (
     <div aria-busy className="space-y-2" role="status" aria-label="Loading">
       {Array.from({ length: rows }, (_, i) => (
-        <div key={i} className="h-16 animate-pulse rounded-[var(--prd-radius-panel)] bg-muted/60" />
+        <div key={i} className="h-16 motion-safe:animate-pulse rounded-[var(--prd-radius-panel)] bg-muted/60" />
       ))}
     </div>
   );

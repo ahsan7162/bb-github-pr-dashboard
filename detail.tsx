@@ -2451,7 +2451,7 @@ export function PrDetailView({
               />
             ) : null}
             <Button variant="ghost" size="icon" aria-label={loading ? "Refreshing" : "Refresh"} disabled={loading} onClick={load}>
-              <Icon name="RotateCcw" className={cn("size-4", loading && "animate-spin")} />
+              <Icon name="RotateCcw" className={cn("size-4", loading && "motion-safe:animate-spin")} />
             </Button>
             <UrlLink
               href={`https://github.com/${repo}/pull/${number}`}

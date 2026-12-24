@@ -524,7 +524,7 @@ function ListView({
               reloadHistory();
             }}
           >
-            <Icon name="RotateCcw" className={cn("size-4", loading && "animate-spin")} />
+            <Icon name="RotateCcw" className={cn("size-4", loading && "motion-safe:animate-spin")} />
           </Button>
         </div>
       </div>
