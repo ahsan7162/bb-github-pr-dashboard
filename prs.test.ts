@@ -585,6 +585,19 @@ test("fix subjects: resolved threads drop out, same-named checks in two workflow
   assert.ok(!keys.includes("t:gone"));
 });
 
+test("only required checks decide a merge; with none required, every check does", () => {
+  const raw = structuredClone(rawDetail);
+  raw.headRefOid = "a".repeat(40);
+  const [ok, bad] = raw.commits.nodes[0]!.commit.statusCheckRollup!.contexts.nodes;
+  assert.equal(canMerge(toDetail(raw)), false);
+  ok!.isRequired = true;
+  assert.equal(canMerge(toDetail(raw)), true);
+  assert.ok(!detailBlockersOf(toDetail(raw)).some((b) => b.startsWith("CI")));
+  bad!.isRequired = true;
+  assert.equal(canMerge(toDetail(raw)), false);
+  assert.ok(detailBlockersOf(toDetail(raw)).includes("CI failing (1 check)"));
+});
+
 test("merge only when open, not a draft, conflict-free and every check green", () => {
   const green = structuredClone(rawDetail);
   green.headRefOid = "a".repeat(40);

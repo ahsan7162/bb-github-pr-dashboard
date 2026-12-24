@@ -364,6 +364,7 @@ function AttentionCheck({ check }: { check: CheckDetail }) {
           aria-hidden
         />
         <div className="min-w-0 flex-1 text-sm">{checkName(check)}</div>
+        {check.isRequired ? <Pill tone="neutral">Required</Pill> : null}
         <Pill tone={failing ? "bad" : "warn"}>
           {failing ? (CONCLUSION[check.conclusion ?? ""] ?? "Failed") : "Running"}
         </Pill>
@@ -437,6 +438,7 @@ function ChecksTab({ checks }: { checks: CheckDetail[] }) {
             <li key={i} className="flex items-center gap-3 px-4 py-3 text-sm">
               <Icon name={STATUS[c.status].icon} className={cn("size-4 shrink-0", TONE_TEXT[STATUS[c.status].tone])} aria-hidden />
               <div className="min-w-0 flex-1">{checkName(c)}</div>
+              {c.isRequired ? <Pill tone="neutral">Required</Pill> : null}
               {c.url ? (
                 <UrlLink href={c.url} aria-label={`Open ${c.name}`} className="rounded-[var(--prd-radius-control)] p-1 text-muted-foreground transition-colors duration-[var(--prd-hover)] ease-[var(--prd-ease-out)] hover:bg-accent hover:text-foreground">
                   <Icon name="ExternalLink" className="size-3.5" />
@@ -1844,13 +1846,14 @@ function DraftButton({ prId, state, isDraft, onDone }: { prId: string; state: st
 
 const MERGE_LABEL = { MERGE: "Merge", SQUASH: "Squash and merge", REBASE: "Rebase and merge" } as const;
 
-/** Merge once every check is green, with a confirm step; merges the head commit those checks ran on. */
+/** Merge once every required check is green (every check when none is required), with a confirm step; merges the head commit those checks ran on. */
 function MergeButton({ detail, onDone }: { detail: PrDetail; onDone: () => void }) {
   const rpc = useRpc<typeof rpcContract>();
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
   if (!canMerge(detail)) return null;
   const label = MERGE_LABEL[detail.mergeMethod];
+  const optional = detail.checks.filter((c) => c.status === "failing" || c.status === "pending").length;
   const run = async () => {
     setBusy(true);
     try {
@@ -1866,6 +1869,11 @@ function MergeButton({ detail, onDone }: { detail: PrDetail; onDone: () => void 
   };
   return confirming ? (
     <>
+      {optional > 0 ? (
+        <span className="text-xs text-warning-text">
+          {optional} optional check{optional === 1 ? " has" : "s have"} not passed
+        </span>
+      ) : null}
       <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirming(false)}>
         Cancel
       </Button>

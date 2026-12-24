@@ -168,6 +168,7 @@ const detailSchema = z.object({
     z.object({
       name: z.string(),
       workflow: z.string().nullable(),
+      isRequired: z.boolean(),
       status: z.enum(["failing", "pending", "passing", "skipped"]),
       conclusion: z.string().nullable(),
       url: z.string().nullable(),

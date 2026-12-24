@@ -80,6 +80,7 @@ interface RawContext {
   state?: string;
   description?: string | null;
   targetUrl?: string | null;
+  isRequired?: boolean;
 }
 export interface RawPr {
   id?: string;
@@ -217,12 +218,19 @@ export function blockersOf(
   return out;
 }
 
+/** The checks that decide whether a PR can merge: the required ones, or all of them when none is required. */
+export function decidingChecks(checks: CheckDetail[]): CheckDetail[] {
+  const required = checks.filter((c) => c.isRequired);
+  return required.length > 0 ? required : checks;
+}
+
 /** The same blockers, from a loaded PR page, so its own Refresh updates them. */
 export function detailBlockersOf(d: PrDetail): string[] {
-  const failingChecks = d.checks.filter((c) => c.status === "failing");
+  const checks = decidingChecks(d.checks);
+  const failingChecks = checks.filter((c) => c.status === "failing");
   return blockersOf({
     // shortcut: no rollup here, so a commit with no check runs yet (rollup EXPECTED) shows no "CI running".
-    ci: failingChecks.length ? "failing" : d.checks.some((c) => c.status === "pending") ? "pending" : "none",
+    ci: failingChecks.length ? "failing" : checks.some((c) => c.status === "pending") ? "pending" : "none",
     failingChecks,
     mergedAt: d.state === "MERGED" ? "" : null,
     closedAt: d.state === "CLOSED" ? "" : null,
@@ -282,6 +290,8 @@ export interface CheckDetail {
   name: string;
   /** The pipeline: the Actions workflow, else the CI app (e.g. Jenkins). */
   workflow: string | null;
+  /** The branch's rules need it to merge. Only the PR page asks GitHub; false elsewhere. */
+  isRequired: boolean;
   status: CheckStatus;
   conclusion: string | null;
   url: string | null;
@@ -296,6 +306,7 @@ export function checkOf(c: RawContext): CheckDetail {
     return {
       name: c.context ?? "status",
       workflow: null,
+      isRequired: c.isRequired ?? false,
       status: FAILED_STATUS.has(state) ? "failing" : state === "SUCCESS" ? "passing" : "pending",
       conclusion: state || null,
       url: c.targetUrl ?? null,
@@ -316,6 +327,7 @@ export function checkOf(c: RawContext): CheckDetail {
     name: c.name ?? "check",
     workflow:
       c.checkSuite?.workflowRun?.workflow.name ?? c.checkSuite?.app?.name ?? null,
+    isRequired: c.isRequired ?? false,
     status,
     conclusion,
     url: c.detailsUrl ?? null,
@@ -920,7 +932,7 @@ export type MergeMethod = "MERGE" | "SQUASH" | "REBASE";
 /** Open, not a draft, no conflicts, and at least one check with every check green; GitHub enforces the rest. */
 export function canMerge(d: Pick<PrDetail, "state" | "isDraft" | "conflicts" | "checks" | "headOid">): boolean {
   return d.state === "OPEN" && !d.isDraft && !d.conflicts && d.headOid !== "" &&
-    d.checks.length > 0 && d.checks.every((c) => c.status === "passing" || c.status === "skipped");
+    d.checks.length > 0 && decidingChecks(d.checks).every((c) => c.status === "passing" || c.status === "skipped");
 }
 
 export type ReviewEvent = "COMMENT" | "APPROVE" | "REQUEST_CHANGES";
