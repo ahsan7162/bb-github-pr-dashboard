@@ -650,6 +650,9 @@ test("merge only when open, not a draft, conflict-free, every check green and no
   const behind = toDetail({ ...green, baseRefName: "main", mergeStateStatus: "BEHIND" });
   assert.equal(canMerge(behind), false);
   assert.equal(behind.autoMerge, false);
+  const blocked = toDetail({ ...green, mergeStateStatus: "BLOCKED" });
+  assert.equal(canMerge(blocked), false);
+  assert.equal(detailBlockersOf({ ...blocked, threads: [] }).join(), "Blocked by repo rules");
   assert.equal(toDetail({ ...green, autoMergeRequest: { mergeMethod: "SQUASH" } }).autoMerge, true);
   assert.ok(detailBlockersOf(behind).includes("Behind main"));
   assert.equal(canMerge({ ...d, reviewDecision: "REVIEW_REQUIRED" }), false);

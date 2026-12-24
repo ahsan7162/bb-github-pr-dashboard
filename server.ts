@@ -137,6 +137,7 @@ const detailSchema = z.object({
   reviewDecision: z.string().nullable(),
   conflicts: z.boolean(),
   behind: z.boolean(),
+  blocked: z.boolean(),
   canUpdateBranch: z.boolean(),
   autoMerge: z.boolean(),
   canEnableAutoMerge: z.boolean(),

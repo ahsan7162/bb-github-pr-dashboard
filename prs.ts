@@ -254,6 +254,7 @@ export function detailBlockersOf(d: PrDetail): string[] {
     unresolvedThreads: d.threads.filter((t) => !t.isResolved && !t.isPending).length,
   });
   if (d.behind && d.state === "OPEN") blockers.push(`Behind ${d.baseRefName}`);
+  if (d.blocked && d.state === "OPEN" && blockers.length === 0) blockers.push("Blocked by repo rules");
   return blockers;
 }
 
@@ -477,6 +478,8 @@ export interface PrDetail {
   conflicts: boolean;
   /** The repo wants the branch up to date with its base before it merges, and it is not. */
   behind: boolean;
+  /** GitHub refuses to merge it now, sometimes for a repo rule nothing else here shows. */
+  blocked: boolean;
   /** GitHub would let you merge the base branch into it now. */
   canUpdateBranch: boolean;
   /** GitHub will merge it by itself once its rules are met. */
@@ -685,6 +688,7 @@ export function toDetail(raw: RawDetail, viewer = ""): PrDetail {
     reviewDecision: raw.reviewDecision,
     conflicts: raw.mergeable === "CONFLICTING",
     behind: raw.mergeStateStatus === "BEHIND",
+    blocked: raw.mergeStateStatus === "BLOCKED",
     canUpdateBranch: raw.viewerCanUpdateBranch ?? false,
     autoMerge: raw.autoMergeRequest != null,
     canEnableAutoMerge: raw.viewerCanEnableAutoMerge ?? false,
@@ -967,11 +971,11 @@ export function commentRange(rows: DiffLine[], a: number, b: number): CommentRan
 
 export type MergeMethod = "MERGE" | "SQUASH" | "REBASE";
 
-/** Open, not a draft, no conflicts, not behind its base when that matters, no review in the way, and at least one check with every deciding check green; GitHub enforces the rest. */
-export function canMerge(d: Pick<PrDetail, "state" | "isDraft" | "conflicts" | "behind" | "checks" | "headOid" | "reviewDecision">): boolean {
+/** Open, not a draft, no conflicts, not behind its base when that matters, not blocked by a repo rule, no review in the way, and at least one check with every deciding check green; GitHub enforces the rest. */
+export function canMerge(d: Pick<PrDetail, "state" | "isDraft" | "conflicts" | "behind" | "blocked" | "checks" | "headOid" | "reviewDecision">): boolean {
   // Checked here too: GitHub can let a repo admin merge past a missing review.
   if (d.reviewDecision === "REVIEW_REQUIRED" || d.reviewDecision === "CHANGES_REQUESTED") return false;
-  return d.state === "OPEN" && !d.isDraft && !d.conflicts && !d.behind && d.headOid !== "" &&
+  return d.state === "OPEN" && !d.isDraft && !d.conflicts && !d.behind && !d.blocked && d.headOid !== "" &&
     d.checks.length > 0 && decidingChecks(d.checks).every((c) => c.status === "passing" || c.status === "skipped");
 }
 

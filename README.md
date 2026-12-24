@@ -91,8 +91,8 @@ beside the title edits it, when GitHub lets you. **Previous** and **Next** step 
   repos that allow auto-merge; you can cancel it.
 - **Update branch** merges the base branch into the pull request's (with a confirm step), when GitHub allows it.
 - **Re-run failed jobs** on the Checks tab restarts the failed GitHub Actions jobs.
-- Once every required check is green (every check when none is required) and no review is missing or asks for
-  changes, **Merge** an open pull request (with a confirm step), using the repo's default merge method, or another
+- Once every required check is green (every check when none is required), no review is missing or asks for
+  changes and GitHub does not report it blocked, **Merge** an open pull request (with a confirm step), using the repo's default merge method, or another
   it allows (your last choice is kept per repo). The merge is refused if new commits landed after the checks you saw.
 
 <img width="3200" height="2000" alt="04-files" src="https://github.com/user-attachments/assets/802b360d-9aed-48ba-b7b4-925fba29c856" />

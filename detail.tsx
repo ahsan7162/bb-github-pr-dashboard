@@ -2750,7 +2750,9 @@ export function PrDetailView({
         {blockers.length > 0 ? (
           <div className="flex flex-wrap items-center gap-2">
             {state.label === "Open" || state.label === "Draft" ? (
-              <span className={cn("text-xs font-medium", TONE_TEXT[headTone])}>Not mergeable yet:</span>
+              <span className={cn("text-xs font-medium", TONE_TEXT[headTone])}>
+                {detail && canMerge(detail) ? "Still open:" : "Not mergeable yet:"}
+              </span>
             ) : null}
             {blockers.map((b) => (
               <Pill key={b} tone={blockerTone(b)}>
