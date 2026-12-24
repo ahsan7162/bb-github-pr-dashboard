@@ -80,6 +80,20 @@ export function useAlertBadge(): ExperimentalBadge | null {
     : null;
 }
 
+/** On a PR's page: its alert is looked at, so later news about it notifies you again. */
+export function useSeeAlerts(repo: string, number: number) {
+  const rpc = useRpc<typeof rpcContract>();
+  const see = useCallback(() => {
+    if (document.visibilityState === "visible") void rpc.call("alerts_see_pr", { repo, number }).catch(() => {});
+  }, [rpc, repo, number]);
+  useEffect(() => {
+    see();
+    document.addEventListener("visibilitychange", see);
+    return () => document.removeEventListener("visibilitychange", see);
+  }, [see]);
+  useRealtime(ALERTS_NEW, see);
+}
+
 /** Why alerts stopped, while they have, and what arrived since you last opened My PRs; opening the page marks it seen. */
 export function AlertsStrip() {
   const rpc = useRpc<typeof rpcContract>();

@@ -1,7 +1,7 @@
 // Run: node --test prs.test.ts   (Node 22.18+ strips the types itself)
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { canMerge, detailBlockersOf, jiraHref, jiraPrefixes, jiraSite, linkJira, findingsPrompt, fixSubjects, subjectKey, projectFor, linkCandidates, isSetAside, mergeAlerts, nextCheckMinutes, parsePrsArgs, prForAgent, agentTarget, canSubmitReview, checkOf, canDeleteBranch, failedRunIds, filesHeadOid, fixPrompt, repoOfRemote, matchesSearch, commentRange, commentTarget, fullPatch, prFromUrl, rangeFromSelection, diffWatch, latestChecks, parsePatch, pushText, reviewEvents, snoozeUntil, stackOf, threadStatus, toDetail, toFiles, toList, toPr, toWatched, withDetails, type AgentThread, type Alert, type RawDetail, type RawPr, type RawWatchPr, type Thread, type Watched } from "./prs.ts";
+import { canMerge, detailBlockersOf, jiraHref, jiraPrefixes, jiraSite, linkJira, findingsPrompt, fixSubjects, subjectKey, projectFor, linkCandidates, isSetAside, mergeAlerts, nextCheckMinutes, parsePrsArgs, prForAgent, agentTarget, canSubmitReview, checkOf, canDeleteBranch, failedRunIds, filesHeadOid, fixPrompt, repoOfRemote, matchesSearch, commentRange, commentTarget, fullPatch, prFromUrl, rangeFromSelection, diffWatch, latestChecks, parsePatch, pushText, reviewEvents, seePr, snoozeUntil, stackOf, threadStatus, toDetail, toFiles, toList, toPr, toWatched, withDetails, type AgentThread, type Alert, type RawDetail, type RawPr, type RawWatchPr, type Thread, type Watched } from "./prs.ts";
 import { detailsQuery, LIST_TABS, listQuery } from "./queries.ts";
 
 test("every tab's request also asks which PRs name you; only open tabs load details", () => {
@@ -290,6 +290,17 @@ test("files: renames keep the old path; binary and huge patches have no diff", (
     ["logo.png", null, null],
     ["big.json", null, null],
   ]);
+});
+
+test("alerts: opening a PR clears only its own, so its next one notifies again", () => {
+  const a = (id: string, number: number, seen = false): Alert => ({
+    id, kind: "ci", repo: "o/r", number, url: "", headline: id, detail: "", at: id, seen,
+  });
+  const stored = seePr([a("1", 1), a("2", 2)], { repo: "o/r", number: 1 })!;
+  assert.deepEqual(stored.map((x) => x.seen), [true, false]);
+  const next = mergeAlerts(stored, [a("3", 1), a("4", 2)]);
+  assert.deepEqual(next.notify.map((x) => x.number), [1]);
+  assert.equal(seePr(stored, { repo: "o/r", number: 1 }), null);
 });
 
 test("done hides until new activity; a snooze until its time, whatever happens", () => {

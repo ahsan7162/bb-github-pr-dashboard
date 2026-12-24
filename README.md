@@ -197,7 +197,7 @@ on there: desktop, web and registered phones. Clicking it opens bb; the toast's
 **Open** goes to the pull request. If Push notifications is disabled, the toast and
 badge still work and the plugin log says why nothing was sent. GitHub bot accounts
 are skipped. A pull request has one waiting alert at a time: later news joins it quietly, and you
-are told again only after you have looked at My PRs. The bell on My PRs opens the settings, where **Send test notification**
+are told again only after you have looked at My PRs or opened that pull request. The bell on My PRs opens the settings, where **Send test notification**
 checks delivery:
 
 ```

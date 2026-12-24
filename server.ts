@@ -19,6 +19,7 @@ import {
   agentTarget,
   linkCandidates,
   mergeAlerts,
+  seePr,
   canDeleteBranch,
   canSubmitReview,
   ALERTS_NEW,
@@ -411,6 +412,8 @@ export const rpcContract = defineRpcContract({
   },
   alerts_list: { input: z.null(), output: alertsSchema },
   alerts_mark_seen: { input: z.null(), output: alertsSchema },
+  /** Opening a PR counts as looking at its alert, however you got there. */
+  alerts_see_pr: { input: prRef, output: z.object({ ok: z.literal(true) }) },
   alerts_test: {
     input: z.null(),
     output: alertsSchema.extend({ push: z.object({ sent: z.boolean(), message: z.string() }) }),
@@ -987,6 +990,14 @@ export default async function plugin(bb: BbPluginApi) {
       await bb.storage.kv.set("alerts", alerts);
       bb.realtime.publish(ALERTS_SEEN, {});
       return summary(alerts);
+    },
+    alerts_see_pr: async (pr) => {
+      const alerts = seePr(await readAlerts(), pr);
+      if (alerts) {
+        await bb.storage.kv.set("alerts", alerts);
+        bb.realtime.publish(ALERTS_SEEN, {});
+      }
+      return { ok: true as const };
     },
     alerts_test: async () => {
       const at = new Date().toISOString();

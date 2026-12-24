@@ -50,6 +50,7 @@ import {
   useArrive,
   type Tone,
 } from "./parts";
+import { useSeeAlerts } from "./alerts";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
@@ -2576,6 +2577,7 @@ export function PrDetailView({
   // The stack line below the title already says "Stacked on #N", with a link.
   const blockers = (detail ? detailBlockersOf(detail) : (summary?.blockers ?? [])).filter((b) => !b.startsWith("Stacked on"));
   const activeTab = tab ?? (detail ? firstTab(detail) : "checks");
+  useSeeAlerts(repo, number);
   const { files, filesOid, error: filesError, retry: retryFiles, setViewed } = usePrFiles(repo, number, detail?.headOid, activeTab === "files");
   const failing = detail?.checks.filter((c) => c.status === "failing").length ?? 0;
   const unresolved = detail?.threads.filter((t) => !t.isResolved && !t.isPending).length ?? 0;

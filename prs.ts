@@ -904,6 +904,12 @@ export function mergeAlerts(stored: Alert[], incoming: Alert[]): { alerts: Alert
   return { alerts: [...merged, ...rest], notify };
 }
 
+/** Marks one PR's waiting alert as looked at; null when it had none. */
+export function seePr(alerts: Alert[], pr: { repo: string; number: number }): Alert[] | null {
+  const waiting = (a: Alert) => !a.seen && a.repo === pr.repo && a.number === pr.number;
+  return alerts.some(waiting) ? alerts.map((a) => (waiting(a) ? { ...a, seen: true } : a)) : null;
+}
+
 /** Minutes until the next check: your setting, doubled per failure in a row up to an hour. */
 export function nextCheckMinutes(every: number, failures: number): number {
   return Math.max(every, Math.min(60, every * 2 ** failures));
