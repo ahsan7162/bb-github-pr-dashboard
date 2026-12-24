@@ -240,15 +240,16 @@ list does not mute its alerts.
 ## What it sends
 
 Requests go to GitHub only for what you open, all from the bb server: one GraphQL
-request for the tab you open (with every tab's count), one for a pull request, one
-REST request when you open its Files tab, the Merged or Closed history only when you
+request for the tab you open (with every tab's count) and one per 10 open pull requests
+on it, one for a pull request (again every 30 seconds while its checks run), two when
+you open its Files tab, the Merged or Closed history only when you
 search or filter it, and one per alert check. **Send to agent** asks bb, not GitHub, which thread is on the
 branch (bb's GitHub PR Status may check with GitHub). Alerts and their state stay in this
 plugin's storage on your bb server. Desktop notifications hand each alert's headline
 (repository, number, who) and pull request title to bb's Push notifications plugin,
 which forwards them to registered phones through its push relay (Expo by default);
-turn `showDesktop` off to keep them on the server. The page loads 108 KB of script and 131 KB of CSS
-(33 KB and 10 KB gzipped); an install takes about 11 MB on disk.
+turn `showDesktop` off to keep them on the server. The page loads 122 KB of script and 133 KB of CSS
+(37 KB and 9 KB gzipped); an install takes about 11 MB on disk.
 
 ## Develop
 
