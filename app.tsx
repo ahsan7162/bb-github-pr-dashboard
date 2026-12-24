@@ -570,6 +570,8 @@ function ListView({
               <span className="text-xs text-muted-foreground">Loading all {list?.total} for Repos and search…</span>
             ) : historyFailed ? (
               <span className="text-xs text-warning-text">Could not load the older ones; Repos and search cover the latest {list?.items.length}.</span>
+            ) : filtering && list && !history && list.items.length < list.total ? (
+              <span className="text-xs text-muted-foreground">Repos and search cover the latest {list.items.length} of {list.total}.</span>
             ) : null}
           </div>
           {reposOpen ? (
