@@ -807,6 +807,14 @@ function PrsPageBody({ subPath }: { subPath: string }) {
   const at = route ? listOrder.findIndex((p) => p.repo === route.repo && p.number === route.number) : -1;
   const position: ListPosition | null =
     at < 0 ? null : { index: at, total: listOrder.length, prev: listOrder[at - 1] ?? null, next: listOrder[at + 1] ?? null };
+  // Reviewing on a PR changes its row; the list reloads once, when you are back on it.
+  const reviewed = useRef(false);
+  const onList = route === null;
+  useEffect(() => {
+    if (!onList || !reviewed.current) return;
+    reviewed.current = false;
+    prs.refetchAll();
+  }, [onList]); // once per return to the list
   // Back on the list: where you left it.
   const scroller = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -835,6 +843,9 @@ function PrsPageBody({ subPath }: { subPath: string }) {
             position={position}
             onOpenPr={openPr}
             onStateChanged={prs.refetchAll}
+            onReviewed={() => {
+              reviewed.current = true;
+            }}
             onBack={() => nav.toPluginPanel("prs")}
           />
         ) : (

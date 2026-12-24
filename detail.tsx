@@ -2118,6 +2118,7 @@ export function PrDetailView({
   position,
   onOpenPr,
   onStateChanged,
+  onReviewed,
   onBack,
 }: {
   repo: string;
@@ -2131,6 +2132,8 @@ export function PrDetailView({
   onOpenPr: (repo: string, number: number) => void;
   /** After closing or reopening, so the lists move the PR to the right tab. */
   onStateChanged: () => void;
+  /** After a comment, reply, resolve or review: the lists are out of date, but nothing moved tabs yet. */
+  onReviewed: () => void;
   onBack: () => void;
 }) {
   const key = `${repo}#${number}`;
@@ -2193,6 +2196,10 @@ export function PrDetailView({
       .finally(() => setLoading(false));
   }, [rpc, repo, number, key]);
   useEffect(load, [load]);
+  const reviewed = () => {
+    load();
+    onReviewed();
+  };
   // Leaving before it loads: a late failure must not send you anywhere.
   useEffect(() => () => void openedFromLink.delete(key), [key]);
 
@@ -2619,7 +2626,7 @@ export function PrDetailView({
                 onRetry={retryFiles}
                 target={target?.id ?? null}
                 flash={flash}
-                onChanged={load}
+                onChanged={reviewed}
               />
             ) : null}
             {activeTab === "commits" ? (
@@ -2630,13 +2637,13 @@ export function PrDetailView({
                 threads={detail.threads}
                 viewer={detail.viewer}
                 author={detail.author}
-                onPosted={load}
+                onPosted={reviewed}
                 flash={flash}
                 onShowInDiff={(id) => jump(id, "files")}
               />
             ) : null}
             {activeTab === "conversation" ? (
-              <ConversationTab timeline={detail.timeline} prUrl={detail.url} subjectId={detail.id} body={detail.body} canEdit={detail.canEdit} onPosted={load} />
+              <ConversationTab timeline={detail.timeline} prUrl={detail.url} subjectId={detail.id} body={detail.body} canEdit={detail.canEdit} onPosted={reviewed} />
             ) : null}
             <BatchBar pr={detail} keys={batch} onClear={() => setBatch([])} />
             </div>
