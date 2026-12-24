@@ -1,7 +1,7 @@
 // Run: node --test prs.test.ts   (Node 22.18+ strips the types itself)
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { canMerge, detailBlockersOf, jiraHref, jiraPrefixes, jiraSite, linkJira, findingsPrompt, fixSubjects, subjectKey, projectFor, linkCandidates, agentTarget, canSubmitReview, checkOf, fixPrompt, repoOfRemote, matchesSearch, commentRange, commentTarget, fullPatch, prFromUrl, rangeFromSelection, diffWatch, latestChecks, parsePatch, pushText, reviewEvents, stackOf, threadStatus, toDetail, toFiles, toList, toPr, toWatched, type AgentThread, type RawDetail, type RawPr, type RawWatchPr, type Thread, type Watched } from "./prs.ts";
+import { canMerge, detailBlockersOf, jiraHref, jiraPrefixes, jiraSite, linkJira, findingsPrompt, fixSubjects, subjectKey, projectFor, linkCandidates, agentTarget, canSubmitReview, checkOf, fixPrompt, repoOfRemote, matchesSearch, commentRange, commentTarget, fullPatch, prFromUrl, rangeFromSelection, diffWatch, latestChecks, parsePatch, pushText, reviewEvents, stackOf, threadStatus, toDetail, toFiles, toList, toPr, toWatched, withDetails, type AgentThread, type RawDetail, type RawPr, type RawWatchPr, type Thread, type Watched } from "./prs.ts";
 
 const base: RawPr = {
   id: "PR_1",
@@ -65,6 +65,13 @@ test("merged PRs have no blockers and non-PR search nodes are dropped", () => {
   assert.equal(list.total, 2);
   assert.equal(list.items.length, 1);
   assert.deepEqual(list.items[0]!.blockers, []);
+});
+
+test("separately loaded fields join their PR in list order; a PR without them is dropped, not shown as ready", () => {
+  const nodes = ["A", "B", "C"].map((id) => ({ ...base, id }));
+  const list = toList(withDetails({ issueCount: 3, nodes: [...nodes, {}] }, [{ id: "C", mergeable: "CONFLICTING" }, null, { id: "A", reviewDecision: "REVIEW_REQUIRED" }]));
+  assert.equal(list.total, 3);
+  assert.deepEqual(list.items.map((p) => [p.id, p.blockers]), [["A", ["Awaiting review"]], ["C", ["Merge conflicts"]]]);
 });
 
 test("a check names its pipeline: the Actions workflow, else the CI app", () => {

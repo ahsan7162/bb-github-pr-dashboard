@@ -240,6 +240,18 @@ export function matchesSearch(pr: Pr, query: string): boolean {
   return words.every((w) => text.includes(w));
 }
 
+/** Adds each PR's separately loaded fields. A PR whose fields did not load is dropped: without them it would look ready to merge. */
+export function withDetails(search: RawSearch, details: (Partial<RawPr> | null)[]): RawSearch {
+  const byId = new Map(details.flatMap((d) => (d?.id ? [[d.id, d] as const] : [])));
+  return {
+    ...search,
+    nodes: search.nodes.flatMap((n) => {
+      const more = n.id ? byId.get(n.id) : undefined;
+      return more ? [{ ...n, ...more } as RawPr] : [];
+    }),
+  };
+}
+
 export function toList(search: RawSearch): PrList {
   return {
     total: search.issueCount,

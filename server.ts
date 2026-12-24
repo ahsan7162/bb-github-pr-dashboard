@@ -27,8 +27,10 @@ import {
   toFiles,
   toList,
   toWatched,
+  withDetails,
   type Alert,
   type RawDetail,
+  type RawPr,
   type RawSearch,
   type RestFile,
   type RawWatchPr,
@@ -49,6 +51,8 @@ import {
   reviewStartMutation,
   REVIEW_SUBMIT_NEW_MUTATION,
   REVIEW_SUBMIT_PENDING_MUTATION,
+  DETAILS_BATCH,
+  detailsQuery,
   HISTORY_QUERY,
   LIST_TABS,
   listQuery,
@@ -600,8 +604,17 @@ export default async function plugin(bb: BbPluginApi) {
     prs_list: async ({ tab }) => {
       const data = await graphql<Record<(typeof LIST_TABS)[number], RawSearch>>(listQuery(tab));
       const count = (t: (typeof LIST_TABS)[number]) => data[t].issueCount;
+      let search = data[tab];
+      const query = detailsQuery(tab);
+      if (query) {
+        const ids = search.nodes.flatMap((n) => (n.id ? [n.id] : []));
+        const batches = Array.from({ length: Math.ceil(ids.length / DETAILS_BATCH) }, (_, i) =>
+          graphql<{ nodes: (Partial<RawPr> | null)[] }>(query, { ids: ids.slice(i * DETAILS_BATCH, (i + 1) * DETAILS_BATCH) }),
+        );
+        search = withDetails(search, (await Promise.all(batches)).flatMap((b) => b.nodes));
+      }
       return {
-        list: toList(data[tab]),
+        list: toList(search),
         counts: {
           open: count("open"),
           review: count("review"),

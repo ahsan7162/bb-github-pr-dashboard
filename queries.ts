@@ -30,18 +30,19 @@ const OPEN_PRS = "is:pr is:open archived:false sort:updated-desc";
 
 export type ListTab = "open" | "review" | "reviewed" | "assigned" | "merged" | "closed";
 
-const TABS: Record<ListTab, { q: string; first: number; fields: string }> = {
-  open: { q: `${MINE} is:open`, first: 50, fields: `${BASE} ${OPEN_DETAILS}` },
-  review: { q: `${OPEN_PRS} review-requested:@me`, first: 50, fields: `${BASE} ${OPEN_DETAILS}` },
+// `details` are the slow fields of open PRs, loaded after the list by detailsQuery.
+const TABS: Record<ListTab, { q: string; first: number; details?: string }> = {
+  open: { q: `${MINE} is:open`, first: 50, details: OPEN_DETAILS },
+  review: { q: `${OPEN_PRS} review-requested:@me`, first: 50, details: OPEN_DETAILS },
   // Reviewed by you and not asked again (a re-request lands in review); the head commit tells if your review went stale.
   reviewed: {
     q: `${OPEN_PRS} reviewed-by:@me -author:@me -review-requested:@me`,
     first: 50,
-    fields: `${BASE} ${OPEN_DETAILS} headRefOid viewerLatestReview { state commit { oid } }`,
+    details: `${OPEN_DETAILS} headRefOid viewerLatestReview { state commit { oid } }`,
   },
-  assigned: { q: `${OPEN_PRS} assignee:@me`, first: 50, fields: `${BASE} ${OPEN_DETAILS}` },
-  merged: { q: `${MINE} is:merged`, first: 30, fields: BASE },
-  closed: { q: `${MINE} is:closed is:unmerged`, first: 30, fields: BASE },
+  assigned: { q: `${OPEN_PRS} assignee:@me`, first: 50, details: OPEN_DETAILS },
+  merged: { q: `${MINE} is:merged`, first: 30 },
+  closed: { q: `${MINE} is:closed is:unmerged`, first: 30 },
 };
 export const LIST_TABS = Object.keys(TABS) as ListTab[];
 
@@ -49,10 +50,19 @@ export const LIST_TABS = Object.keys(TABS) as ListTab[];
 export function listQuery(tab: ListTab): string {
   const searches = LIST_TABS.map((t) =>
     t === tab
-      ? `${t}: search(query: "${TABS[t].q}", type: ISSUE, first: ${TABS[t].first}) { issueCount nodes { ... on PullRequest { ${TABS[t].fields} } } }`
+      ? `${t}: search(query: "${TABS[t].q}", type: ISSUE, first: ${TABS[t].first}) { issueCount nodes { ... on PullRequest { ${BASE} } } }`
       : `${t}: search(query: "${TABS[t].q}", type: ISSUE, first: 1) { issueCount }`,
   );
   return `query {\n  ${searches.join("\n  ")}\n}`;
+}
+
+/** PRs per detailsQuery: all 50 in one query runs past GitHub's limit of about 10s and comes back as a 502. */
+export const DETAILS_BATCH = 10;
+
+/** The slow fields (checks, threads, review state) of one tab's PRs by id; null for tabs that show none. */
+export function detailsQuery(tab: ListTab): string | null {
+  const { details } = TABS[tab];
+  return details ? `query($ids: [ID!]!) { nodes(ids: $ids) { ... on PullRequest { id ${details} } } }` : null;
 }
 
 /** Every merged or closed PR of yours, newest first, 100 a page, for the Repos filter and search on those tabs. */
