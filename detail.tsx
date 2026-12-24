@@ -354,17 +354,22 @@ function CheckBar({ checks }: { checks: CheckDetail[] }) {
   );
 }
 
-function AttentionCheck({ check }: { check: CheckDetail }) {
+/** `live`: the page reloads itself while this runs, so a turning ring is true. */
+function AttentionCheck({ check, live }: { check: CheckDetail; live: boolean }) {
   const failing = check.status === "failing";
   return (
     <div className="group relative space-y-3 rounded-[var(--prd-radius-panel)] border border-border py-4 pl-6 pr-4">
       <Spine tone={failing ? "bad" : "warn"} />
       <div className="flex items-start gap-2.5">
-        <Icon
-          name={STATUS[check.status].icon}
-          className={cn("mt-0.5 size-4 shrink-0", TONE_TEXT[STATUS[check.status].tone])}
-          aria-hidden
-        />
+        {live && !failing ? (
+          <span className="mt-0.5 size-4 shrink-0 rounded-full border-2 border-warning/30 border-t-warning motion-safe:animate-spin" aria-hidden />
+        ) : (
+          <Icon
+            name={STATUS[check.status].icon}
+            className={cn("mt-0.5 size-4 shrink-0", TONE_TEXT[STATUS[check.status].tone])}
+            aria-hidden
+          />
+        )}
         <div className="min-w-0 flex-1 text-sm">{checkName(check)}</div>
         {check.isRequired ? <Pill tone="neutral">Required</Pill> : null}
         <Pill tone={failing ? "bad" : "warn"}>
@@ -420,7 +425,7 @@ function AttentionCheck({ check }: { check: CheckDetail }) {
   );
 }
 
-function ChecksTab({ checks }: { checks: CheckDetail[] }) {
+function ChecksTab({ checks, live }: { checks: CheckDetail[]; live: boolean }) {
   if (checks.length === 0) return <EmptyState icon="CircleCheck">No CI checks reported for this PR.</EmptyState>;
   const attention = checks.filter((c) => c.status === "failing" || c.status === "pending");
   const rest = checks.filter((c) => c.status === "passing" || c.status === "skipped");
@@ -430,7 +435,7 @@ function ChecksTab({ checks }: { checks: CheckDetail[] }) {
       {attention.length > 0 ? (
         <div className="space-y-2">
           {attention.map((c, i) => (
-            <AttentionCheck key={`${c.workflow}-${c.name}-${i}`} check={c} />
+            <AttentionCheck key={`${c.workflow}-${c.name}-${i}`} check={c} live={live} />
           ))}
         </div>
       ) : null}
@@ -2636,7 +2641,7 @@ export function PrDetailView({
             <PrContext.Provider value={detail}>
             <BatchContext.Provider value={batchContext}>
             <div className="min-w-0">
-            {activeTab === "checks" ? <ChecksTab checks={detail.checks} /> : null}
+            {activeTab === "checks" ? <ChecksTab checks={detail.checks} live={running} /> : null}
             {activeTab === "files" ? (
               <FilesTab
                 repo={repo}

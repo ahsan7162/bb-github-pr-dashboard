@@ -25,7 +25,7 @@ arrive and 220ms for files that expand, both on a damped spring ease
 widens from 3px to 5px; jumping to a file or comment scrolls smoothly and widens the target's spine
 for 220ms; j and k move between files, n and p between unresolved comments, only when focus is not
 in a text field or the diff's own controls, and never taking Esc; no scroll-triggered reveals, no
-parallax, no looping animation except real loading, nothing animating layout; reduced motion makes
+parallax, no looping animation except real loading and running checks, nothing animating layout; reduced motion makes
 every change instant.
 
 **Allowed patterns:** the 3px status spine (it carries the product's one truth: why a PR is
@@ -113,7 +113,8 @@ bb's `Button` keeps bb's radius: it is bb's component.
 | `--prd-spring` | cubic-bezier(0.34, 1.3, 0.64, 1) | arrive, expand; peaks 3% past target |
 
 No stagger. Transform and opacity only. Under `prefers-reduced-motion` every duration is 0ms and
-jumps scroll instantly. Loops only for real loading (refresh spinner, skeleton). They stop under
+jumps scroll instantly. Loops only for real loading (refresh spinner, skeleton)
+and for a running check (a ring, one turn a second) while its page reloads itself. They stop under
 reduced motion too (`motion-safe:`).
 
 ## Components and their states
