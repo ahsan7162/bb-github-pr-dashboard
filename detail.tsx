@@ -649,8 +649,8 @@ class DiffBoundary extends Component<{ children: ReactNode; url: string }, { fai
   }
 }
 
-/** The lines a comment box is open on, and the commit they were picked on: a push can renumber them while you write. */
-type PickedRange = CommentRange & { headOid: string | null };
+/** The lines a comment box is open on, and the commit and diff they were picked on: a push can renumber them while you write. */
+type PickedRange = CommentRange & { headOid: string | null; patch: PrFile["patch"] };
 
 const lineDraftKey = (prId: string, path: string, r: CommentRange) =>
   `line:${prId}:${path}:${r.start?.side ?? ""}${r.start?.line ?? ""}-${r.side}${r.line}`;
@@ -730,24 +730,21 @@ function FileDiff({
         moveDraft(closedDraft.current, lineDraftKey(review.prId, file.path, next));
         closedDraft.current = null;
       }
-      setRange({ ...next, headOid: review.headOid });
+      setRange({ ...next, headOid: review.headOid, patch: file.patch });
     },
-    [rows, review.prId, review.headOid, file.path],
+    [rows, review.prId, review.headOid, file.path, file.patch],
   );
   // A push changed this file while a comment box was open. A new comment still goes to the commit you picked it on;
   // a pending review takes no commit, and a line that left the diff has nowhere to show its box, so those close.
   const closedDraft = useRef<string | null>(null);
-  const patch = useRef(file.patch);
   useEffect(() => {
-    if (patch.current === file.patch) return;
-    patch.current = file.patch;
-    if (!range || (!review.pendingReviewId && rangeFromSelection(rows, viewerSelection(range)))) return;
+    if (!range || range.patch === file.patch || (!review.pendingReviewId && rangeFromSelection(rows, viewerSelection(range)))) return;
     closedDraft.current = lineDraftKey(review.prId, file.path, range);
     setRange(null);
     toast.warning(`${file.path.split("/").pop()} changed while you were writing`, {
       description: "Pick the line again; your text moves there.",
     });
-  }, [file.patch]); // only when the diff itself changes
+  }, [file.patch, review.pendingReviewId]); // a review can also start, from another file, after the push
   // The viewer rebuilds the whole diff when it gets a new options object, so keep one while nothing in it changes.
   const options = useMemo(
     () => ({
