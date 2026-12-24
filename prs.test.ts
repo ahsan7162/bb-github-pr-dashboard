@@ -1,7 +1,7 @@
 // Run: node --test prs.test.ts   (Node 22.18+ strips the types itself)
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { canMerge, detailBlockersOf, jiraHref, jiraPrefixes, jiraSite, linkJira, findingsPrompt, fixSubjects, subjectKey, projectFor, linkCandidates, isSetAside, mergeAlerts, nextCheckMinutes, parsePrsArgs, prForAgent, agentTarget, canSubmitReview, checkOf, canDeleteBranch, failedRunIds, filesHeadOid, fixPrompt, repoOfRemote, matchesSearch, commentRange, commentTarget, fullPatch, prFromUrl, rangeFromSelection, diffWatch, latestChecks, parsePatch, pushText, reviewEvents, seePr, snoozeUntil, stackOf, threadStatus, toDetail, toFiles, toList, toPr, toWatched, withDetails, type AgentThread, type Alert, type RawDetail, type RawPr, type RawWatchPr, type Thread, type Watched } from "./prs.ts";
+import { FOCUS, leadBlocker, prSteps, saidByStops, detailSteps, canMerge, detailBlockersOf, jiraHref, jiraPrefixes, jiraSite, linkJira, findingsPrompt, fixSubjects, subjectKey, projectFor, linkCandidates, isSetAside, mergeAlerts, nextCheckMinutes, parsePrsArgs, prForAgent, agentTarget, canSubmitReview, checkOf, canDeleteBranch, failedRunIds, filesHeadOid, fixPrompt, repoOfRemote, matchesSearch, commentRange, commentTarget, fullPatch, prFromUrl, rangeFromSelection, diffWatch, latestChecks, parsePatch, pushText, reviewEvents, seePr, snoozeUntil, stackOf, threadStatus, toDetail, toFiles, toList, toPr, toWatched, withDetails, type AgentThread, type Alert, type RawDetail, type RawPr, type RawWatchPr, type Thread, type Watched } from "./prs.ts";
 import { detailsQuery, LIST_TABS, listQuery } from "./queries.ts";
 
 test("every tab's request also asks which PRs name you; only open tabs load details", () => {
@@ -735,4 +735,50 @@ test("merge only when open, not a draft, conflict-free, every check green and no
   assert.equal(canMerge({ ...d, reviewDecision: "REVIEW_REQUIRED" }), false);
   assert.equal(canMerge({ ...d, reviewDecision: "CHANGES_REQUESTED" }), false);
   assert.equal(toDetail(rawDetail).mergeMethod, "MERGE");
+});
+
+test("a row never drops a blocker its stops do not say", () => {
+  const all = ["Draft", "Stacked on #3", "Merge conflicts", "CI failing (2 checks)", "CI running", "Changes requested", "1 unresolved comment", "Awaiting review", "Behind main", "Blocked by repo rules"];
+  assert.deepEqual(all.filter((b) => !saidByStops(b)), ["Draft", "Stacked on #3", "Merge conflicts", "Behind main", "Blocked by repo rules"]);
+});
+
+const stepsText = (steps: ReturnType<typeof prSteps>) => steps.map((s) => `${s.key} ${s.tone} ${s.text}`);
+
+test("the way to a merge: each stop says where it stands", () => {
+  const ready = toPr({ ...base, reviewDecision: "APPROVED", mergeable: "MERGEABLE", commits: rollup("SUCCESS") });
+  assert.deepEqual(stepsText(prSteps(ready)), ["checks good Passed", "review good Approved", "comments good All clear", "merge good Ready"]);
+  const stuck = toPr({ ...base, reviewDecision: "CHANGES_REQUESTED", mergeable: "CONFLICTING", commits: rollup("FAILURE"), reviewThreads: { nodes: [{ isResolved: false }, { isResolved: false }] } });
+  assert.deepEqual(stepsText(prSteps(stuck)), ["checks bad Failing", "review bad Needs work", "comments bad 2 open", "merge bad Conflicts"]);
+  const merge = (blockers: string[]) => stepsText(prSteps({ ...ready, blockers }))[3];
+  assert.equal(merge(["Draft", "Awaiting review"]), "merge neutral Draft");
+  assert.equal(merge(["Stacked on #12"]), "merge neutral After #12");
+  assert.equal(merge(["Behind main"]), "merge warn Behind main");
+  assert.equal(merge(["Blocked by repo rules"]), "merge warn Repo rules");
+  assert.equal(merge(["Awaiting review"]), "merge neutral Not yet");
+  assert.equal(prSteps({ ...ready, ci: "none", reviewDecision: null }).map((s) => s.text).join(), "None,Optional,All clear,Ready");
+});
+
+test("on a PR page only the required checks count, and the step says so", () => {
+  const raw = structuredClone(rawDetail);
+  const [ok, bad] = raw.commits.nodes[0]!.commit.statusCheckRollup!.contexts.nodes;
+  assert.equal(detailSteps(toDetail(raw))[0]!.text, "1 failing");
+  ok!.isRequired = true;
+  assert.equal(detailSteps(toDetail(raw))[0]!.text, "Required passed");
+  bad!.isRequired = true;
+  assert.equal(detailSteps(toDetail(raw))[0]!.text, "1 required failing");
+});
+
+test("the headline is what is broken, then a draft, then what it waits for", () => {
+  assert.equal(leadBlocker(["Draft", "CI running", "2 unresolved comments", "Awaiting review"]), "2 unresolved comments");
+  assert.equal(leadBlocker(["Draft", "Awaiting review"]), "Draft");
+  assert.equal(leadBlocker(["Stacked on #3", "Awaiting review"]), "Awaiting review");
+  assert.equal(leadBlocker([]), undefined);
+});
+
+test("a tile shows exactly the PRs it counts", () => {
+  const ready = toPr({ ...base, reviewDecision: "APPROVED", mergeable: "MERGEABLE", commits: rollup("SUCCESS") });
+  const failing = toPr({ ...base, reviewDecision: "CHANGES_REQUESTED", commits: rollup("FAILURE") });
+  const names = (p: typeof ready) => Object.entries(FOCUS).filter(([, test]) => test(p)).map(([k]) => k);
+  assert.deepEqual(names(ready), ["ready"]);
+  assert.deepEqual(names(failing), ["failing", "changes"]);
 });

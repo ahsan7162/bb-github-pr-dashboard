@@ -218,6 +218,77 @@ export function blockersOf(
   return out;
 }
 
+/** Broken, waiting on something, or only how things are. */
+export function blockerTone(blocker: string): "bad" | "warn" | "neutral" {
+  if (/conflict|failing|changes requested|unresolved/i.test(blocker)) return "bad";
+  if (/running|awaiting|^behind |^blocked /i.test(blocker)) return "warn";
+  return "neutral";
+}
+
+/** The blocker to lead with: what is broken, then being a draft, then what it waits for. */
+export function leadBlocker(blockers: readonly string[]): string | undefined {
+  const first = (tone: string) => blockers.find((b) => blockerTone(b) === tone);
+  return first("bad") ?? blockers.find((b) => b === "Draft") ?? first("warn") ?? blockers[0];
+}
+
+/** Whether the checks, review or comments stop already says this blocker. The merge stop names only one reason, so those stay in words. */
+export function saidByStops(blocker: string): boolean {
+  return /^(CI |Changes requested|Awaiting review|\d+ unresolved)/.test(blocker);
+}
+
+/** One stop on the way to a merge. */
+export interface PrStep {
+  key: "checks" | "review" | "comments" | "merge";
+  tone: "good" | "bad" | "warn" | "neutral";
+  text: string;
+}
+
+/** The four stops of an open PR, in order: checks, review, comments, merge. */
+export function prSteps(
+  pr: Pick<Pr, "ci" | "failingChecks" | "reviewDecision" | "unresolvedThreads" | "blockers">,
+  ready = pr.blockers.length === 0,
+): PrStep[] {
+  const failing = pr.failingChecks.length;
+  const checks = {
+    failing: { tone: "bad", text: failing > 0 ? `${failing} failing` : "Failing" },
+    pending: { tone: "warn", text: "Running" },
+    passing: { tone: "good", text: "Passed" },
+    none: { tone: "neutral", text: "None" },
+  } as const;
+  const review = {
+    APPROVED: { tone: "good", text: "Approved" },
+    CHANGES_REQUESTED: { tone: "bad", text: "Needs work" },
+    REVIEW_REQUIRED: { tone: "warn", text: "Waiting" },
+  } as const;
+  const has = (start: string) => pr.blockers.find((b) => b.startsWith(start));
+  const merge = (): Omit<PrStep, "key"> => {
+    if (ready) return { tone: "good", text: "Ready" };
+    if (has("Merge conflicts")) return { tone: "bad", text: "Conflicts" };
+    if (has("Draft")) return { tone: "neutral", text: "Draft" };
+    const stacked = has("Stacked on ");
+    if (stacked) return { tone: "neutral", text: stacked.replace("Stacked on", "After") };
+    const behind = has("Behind ");
+    if (behind) return { tone: "warn", text: behind };
+    return has("Blocked ") ? { tone: "warn", text: "Repo rules" } : { tone: "neutral", text: "Not yet" };
+  };
+  return [
+    { key: "checks", ...checks[pr.ci] },
+    // No decision means the repo asks for no review.
+    { key: "review", ...(review[pr.reviewDecision as keyof typeof review] ?? { tone: "neutral", text: "Optional" }) },
+    { key: "comments", ...(pr.unresolvedThreads > 0 ? { tone: "bad", text: `${pr.unresolvedThreads} open` } as const : { tone: "good", text: "All clear" } as const) },
+    { key: "merge", ...merge() },
+  ];
+}
+
+/** What the tiles on the Open tab count, and show when clicked. */
+export const FOCUS = {
+  failing: (p: Pr) => p.ci === "failing",
+  comments: (p: Pr) => p.unresolvedThreads > 0,
+  changes: (p: Pr) => p.reviewDecision === "CHANGES_REQUESTED",
+  ready: (p: Pr) => p.blockers.length === 0,
+};
+export type Focus = keyof typeof FOCUS;
+
 /** The checks that decide whether a PR can merge: the required ones, or all of them when none is required. */
 export function decidingChecks(checks: CheckDetail[]): CheckDetail[] {
   const required = checks.filter((c) => c.isRequired);
@@ -237,14 +308,29 @@ export function failedRunIds(repo: string, checks: Pick<CheckDetail, "status" | 
   ];
 }
 
+// shortcut: no rollup here, so a commit with no check runs yet (rollup EXPECTED) shows no "CI running".
+function decidingCi(all: CheckDetail[]): { ci: CiState; failingChecks: CheckDetail[] } {
+  const checks = decidingChecks(all);
+  const failingChecks = checks.filter((c) => c.status === "failing");
+  const ci = failingChecks.length ? "failing" : checks.some((c) => c.status === "pending") ? "pending" : checks.length ? "passing" : "none";
+  return { ci, failingChecks };
+}
+
+/** The same steps, from a loaded PR page. Only required checks hold a merge back when there are any, so the text says so. */
+export function detailSteps(d: PrDetail): PrStep[] {
+  const blockers = detailBlockersOf(d);
+  const deciding = decidingCi(d.checks);
+  const unresolvedThreads = d.threads.filter((t) => !t.isResolved && !t.isPending).length;
+  const steps = prSteps({ ...deciding, reviewDecision: d.reviewDecision, unresolvedThreads, blockers }, blockers.length === 0 || canMerge(d));
+  if (!d.checks.some((c) => c.isRequired)) return steps;
+  const text = { failing: `${deciding.failingChecks.length} required failing`, pending: "Required running", passing: "Required passed", none: "None" }[deciding.ci];
+  return steps.map((s) => (s.key === "checks" ? { ...s, text } : s));
+}
+
 /** The same blockers, from a loaded PR page, so its own Refresh updates them. */
 export function detailBlockersOf(d: PrDetail): string[] {
-  const checks = decidingChecks(d.checks);
-  const failingChecks = checks.filter((c) => c.status === "failing");
   const blockers = blockersOf({
-    // shortcut: no rollup here, so a commit with no check runs yet (rollup EXPECTED) shows no "CI running".
-    ci: failingChecks.length ? "failing" : checks.some((c) => c.status === "pending") ? "pending" : "none",
-    failingChecks,
+    ...decidingCi(d.checks),
     mergedAt: d.state === "MERGED" ? "" : null,
     closedAt: d.state === "CLOSED" ? "" : null,
     isDraft: d.isDraft,
