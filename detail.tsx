@@ -184,6 +184,38 @@ function useDraft(key: string): [string, (text: string) => void] {
   return [draft, save];
 }
 
+/** Sends under way, by draft key. */
+const sends = new Map<string, { label: string; done: Promise<void> }>();
+
+/**
+ * A draft and its sending. A box closed while it sends (you changed tab) and opened again picks the same send up,
+ * so its text never looks unsent and cannot go out twice.
+ */
+function useSend(key: string) {
+  const [draft, setDraft] = useDraft(key);
+  const [earlier] = useState(() => sends.get(key));
+  const [sending, setSending] = useState<string | null>(earlier?.label ?? null);
+  const [error, setError] = useState<string | null>(null);
+  const follow = (done: Promise<void>) =>
+    done
+      .then(
+        () => setDraft(""),
+        (cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)),
+      )
+      .finally(() => setSending(null));
+  useEffect(() => {
+    if (earlier) void follow(earlier.done);
+  }, []); // once, for a send that began before this box opened
+  const send = (label: string, work: () => Promise<void>) => {
+    setSending(label);
+    setError(null);
+    const done = work().finally(() => sends.delete(key));
+    sends.set(key, { label, done });
+    return follow(done);
+  };
+  return { draft, setDraft, sending, error, setError, send };
+}
+
 /** A comment box: keeps the draft until GitHub confirms, and blocks double sends. ⌘↵ runs the first action. */
 function Composer({
   draftKey,
@@ -201,22 +233,11 @@ function Composer({
   onCancel?: () => void;
   autoFocus?: boolean;
 }) {
-  const [draft, setDraft] = useDraft(draftKey);
-  const [sending, setSending] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const { draft, setDraft, sending, error, send: start } = useSend(draftKey);
   const send = async (action: ComposerAction) => {
     const body = draft.trim();
     if (body === "" || sending) return;
-    setSending(action.label);
-    setError(null);
-    try {
-      await action.onSubmit(body);
-      setDraft("");
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setSending(null);
-    }
+    await start(action.label, () => action.onSubmit(body));
   };
   return (
     <div className="space-y-2">
@@ -913,14 +934,14 @@ function ReviewBar({
   const rpc = useRpc<typeof rpcContract>();
   const [open, setOpen] = useState(false);
   const [event, setEvent] = useState<ReviewEvent>("COMMENT");
-  const [body, setBody] = useDraft(`review:${prId}`);
-  const [sending, setSending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { draft: body, setDraft: setBody, sending: submitting, error, setError, send } = useSend(`review:${prId}`);
+  const [discarding, setDiscarding] = useState(false);
+  const sending = discarding || submitting !== null;
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const events = reviewEvents(viewer, author);
   const discard = async () => {
     if (!pendingReviewId) return;
-    setSending(true);
+    setDiscarding(true);
     setError(null);
     try {
       await rpc.call("pr_discard_review", { reviewId: pendingReviewId });
@@ -931,24 +952,16 @@ function ReviewBar({
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
-      setSending(false);
+      setDiscarding(false);
     }
   };
-  const submit = async () => {
-    setSending(true);
-    setError(null);
-    try {
+  const submit = () =>
+    send("review", async () => {
       await rpc.call("pr_submit_review", { prId, reviewId: pendingReviewId, event, body });
       toast.success(event === "APPROVE" ? "Approved" : event === "REQUEST_CHANGES" ? "Changes requested" : "Review submitted");
       setOpen(false);
-      setBody("");
       onSubmitted();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setSending(false);
-    }
-  };
+    });
   return (
     <section aria-label="Your review" className={cn("rounded-[var(--prd-radius-panel)] border", pendingReviewId ? "border-warning/50" : "border-border")}>
       <div className="flex flex-wrap items-center gap-2 px-4 py-3 text-sm">
