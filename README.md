@@ -26,7 +26,8 @@ login (`gh auth login`) or a token; see [Requirements](#requirements).
 - **Why each one is not merged yet.** Every open pull request leads with its
   blockers: draft, stacked on another pull request, merge conflicts, failing CI
   with the failing jobs named, CI running, changes requested, unresolved comments,
-  or waiting on a review. A coloured stripe shows the worst one at a glance.
+  or waiting on a review. Four stops (checks, review, comments, merge) show how far it
+  has come and where it is stuck.
 - **Fix it from bb.** Read the failing checks, walk the changed files with review
   threads under their lines, reply, comment on a line or a range, submit a review,
   mark it ready for review, and close or reopen it. Or pick review comments and failed
@@ -41,14 +42,15 @@ login (`gh auth login`) or a token; see [Requirements](#requirements).
   in My PRs, or on GitHub if My PRs cannot load it. Cmd/Ctrl-click and "Open on
   GitHub" links still go to GitHub.
 
-<img width="3200" height="2000" alt="01-list" src="https://github.com/user-attachments/assets/9654333c-5e06-46e5-8cb6-268c24bf320f" />
+<img alt="The My PRs list: a ring and four stops show how far each pull request is" src="https://github.com/ahsan7162/bb-github-pr-dashboard/releases/download/v0.3.8/1-list.webp" />
 
 
 
 ## The list
 
-- Each row shows the title, its blockers, the failing jobs, lines added and removed,
-  and when it was last updated. A pull request with nothing blocking it says so.
+- Each row shows the title, what blocks it most, the failing jobs, lines added and removed,
+  and when it was last updated. The ring beside it has a quarter for each of the four
+  stops. A pull request with nothing blocking it says so.
 - **Search** by title, #number, repository or author. It matches every word you type.
 - **Repos** filters each tab to the repositories you pick, with Select all and
   Deselect all. Hidden repositories are remembered across restarts.
@@ -59,11 +61,12 @@ login (`gh auth login`) or a token; see [Requirements](#requirements).
   all**. Folds are remembered per tab.
 - On **Merged** and **Closed**, search and Repos cover your whole history (up to the
   1,000 results GitHub search returns), not only the latest 30.
-- The Open tab adds totals (CI failing, unresolved comments, changes requested,
-  ready to merge) and a "New since you last looked" list of alerts.
+- The Open tab adds totals (ready to merge, CI failing, changes requested, unresolved
+  comments) and a "New since you last looked" list of alerts. Click a total to see only
+  those pull requests, and again to see them all.
 - Coming back from a pull request returns you to where you were in the list.
 
-<img width="3200" height="2000" alt="02-reviewed" src="https://github.com/user-attachments/assets/d5df8139-4a4f-464d-833c-487274b13271" />
+<img alt="Merged pull requests in violet and closed ones in red" src="https://github.com/ahsan7162/bb-github-pr-dashboard/releases/download/v0.3.8/6-status.webp" />
 
 
 
@@ -71,14 +74,18 @@ login (`gh auth login`) or a token; see [Requirements](#requirements).
 
 The header shows its state, its branches (click one to copy its name), lines added
 and removed, its reviewers with each one's verdict (or that a review is still
-requested), its labels, where it sits in a stack, and its blockers as the headline. A pencil
+requested), its labels, where it sits in a stack, and what blocks it as the headline, beside
+the same four stops. Click **Checks**, **Review** or **Comments** there to open that tab. A pencil
 beside the title edits it, when GitHub lets you. **Previous** and **Next** step through the list as you left it.
 
-<img width="3200" height="2000" alt="03-overview" src="https://github.com/user-attachments/assets/0847ae85-e2aa-4369-8f75-b3118b17cf46" />
+<img alt="The Overview tab: Your move, Waiting on others, the description and the activity" src="https://github.com/ahsan7162/bb-github-pr-dashboard/releases/download/v0.3.8/2-overview.webp" />
 
 
-- **Overview** (first): the description in its own panel, with a pencil to edit it,
-  then the comments and reviews in order, as Markdown, with a box for your own comment.
+- **Overview** (first): **Your move** lists what the pull request needs from you in plain
+  words (fix a check, answer someone, review it) and **Waiting on others** what it needs
+  from everyone else; click a line to go there. Then the description, with a pencil to
+  edit it, and its story in order: commits, comments and reviews with their line
+  comments. Filter it by kind, and add your own comment at the end.
 - **Checks**: every check by pipeline and job, failing first, with the error
   annotations from the run and a link to the logs.
 - **Files**: a file list beside the diff, bb's syntax-highlighted diff viewer inline
@@ -103,9 +110,9 @@ beside the title edits it, when GitHub lets you. **Previous** and **Next** step 
   changes and GitHub does not report it blocked, **Merge** an open pull request (with a confirm step), using the repo's default merge method, or another
   it allows (your last choice is kept per repo). The merge is refused if new commits landed after the checks you saw.
 
-<img width="3200" height="2000" alt="04-files" src="https://github.com/user-attachments/assets/802b360d-9aed-48ba-b7b4-925fba29c856" />
+<img alt="The Files tab with a review comment under its line" src="https://github.com/ahsan7162/bb-github-pr-dashboard/releases/download/v0.3.8/4-files.webp" />
 
-<img width="3200" height="2000" alt="05-commits" src="https://github.com/user-attachments/assets/5f73b296-e2b9-4dba-8a7d-5fb24f0557a4" />
+<img alt="The Commits tab with each commit's CI result" src="https://github.com/ahsan7162/bb-github-pr-dashboard/releases/download/v0.3.8/7-commits.webp" />
 
 
 
@@ -132,9 +139,7 @@ at once.
 - Otherwise bb's New thread screen opens with the prompt filled in, in the
   pull request's project (see below), so you choose where it runs.
   
-<img width="3200" height="2000" alt="06-checks" src="https://github.com/user-attachments/assets/fbbc60b4-01e5-4f69-9b5b-a5ab973db71f" />
-
-<img width="3200" height="2000" alt="07-batch" src="https://github.com/user-attachments/assets/e04d9a52-2727-49df-a1f9-5c36a68fc4f1" />
+<img alt="The Checks tab with two failed jobs picked for an agent" src="https://github.com/ahsan7162/bb-github-pr-dashboard/releases/download/v0.3.8/3-checks.webp" />
 
 
 
@@ -150,7 +155,7 @@ at once.
 New threads start in the pull request's project: the one whose git remote is the repository, else one named like it
 (`Billing API` for `acme/billing-api`), but never a guess between two.
 
-<img width="3200" height="2000" alt="08-menu" src="https://github.com/user-attachments/assets/f4bace6a-e0b5-4a8f-8e7a-212a6f5c23b8" />
+<img alt="The menu of a pull request" src="https://github.com/ahsan7162/bb-github-pr-dashboard/releases/download/v0.3.8/8-menu.webp" />
 
 
 
@@ -168,7 +173,7 @@ finish it as **Comment**, **Approve** or **Request changes**, or discard it. Rep
 any thread where it is, **Resolve** or **Unresolve** it when GitHub lets you, and delete your own comments and replies (after a confirm
 step) from the trash button beside them. Nothing is written to GitHub until you click.
 
-![Uploading 09-comments.png…]()
+<img alt="The Comments tab: open comments and who each waits on" src="https://github.com/ahsan7162/bb-github-pr-dashboard/releases/download/v0.3.8/5-comments.webp" />
 
 
 
@@ -248,8 +253,8 @@ branch (bb's GitHub PR Status may check with GitHub). Alerts and their state sta
 plugin's storage on your bb server. Desktop notifications hand each alert's headline
 (repository, number, who) and pull request title to bb's Push notifications plugin,
 which forwards them to registered phones through its push relay (Expo by default);
-turn `showDesktop` off to keep them on the server. The page loads 122 KB of script and 133 KB of CSS
-(37 KB and 9 KB gzipped); an install takes about 11 MB on disk.
+turn `showDesktop` off to keep them on the server. The page loads 151 KB of script and 186 KB of CSS
+(46 KB and 13 KB gzipped); an install takes about 11 MB on disk.
 
 ## Develop
 
@@ -293,6 +298,7 @@ range above and the store entry's range raised, since `^0.3.0` does not reach 0.
 
 Keep media out of git: bb runs a full `git clone` of this repository on every
 install, so every branch and tag ships. Add README media by dragging it into the
-README in GitHub's web editor, which stores it as an attachment outside git.
+README in GitHub's web editor, which stores it as an attachment outside git, or by
+attaching it to the release and linking it.
 `npm test` fails if a media file or anything over 1 MB is reachable from any branch
 or tag.
