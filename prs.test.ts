@@ -638,6 +638,7 @@ test("merge only when open, not a draft, conflict-free, every check green and no
   green.commits.nodes[0]!.commit.statusCheckRollup!.contexts.nodes[1]!.state = "SUCCESS";
   const d = toDetail(green);
   assert.equal(d.mergeMethod, "SQUASH");
+  assert.deepEqual(toDetail({ ...green, repository: { ...green.repository, squashMergeAllowed: true, mergeCommitAllowed: false, rebaseMergeAllowed: true } }).mergeMethods, ["SQUASH", "REBASE"]);
   assert.equal(canMerge(d), true);
   assert.equal(canMerge(toDetail({ ...green, headRefOid: undefined })), false);
   assert.equal(canMerge({ ...toDetail(rawDetail), headOid: d.headOid }), false); // a failing check

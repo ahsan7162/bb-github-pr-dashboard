@@ -83,7 +83,7 @@ export const PR_DETAIL_QUERY = `query($owner: String!, $name: String!, $number: 
   repository(owner: $owner, name: $name) { pullRequest(number: $number) {
     id number title url isDraft state createdAt body changedFiles additions deletions viewerCanUpdate
     author { login avatarUrl(size: 64) } headRefName headRefOid baseRefName reviewDecision mergeable mergeStateStatus viewerCanUpdateBranch
-    repository { nameWithOwner defaultBranchRef { name } viewerDefaultMergeMethod } ${STACK}
+    repository { nameWithOwner defaultBranchRef { name } viewerDefaultMergeMethod squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed } ${STACK}
     reviewThreads(first: 100) { nodes {
       id isResolved isOutdated viewerCanResolve viewerCanUnresolve path line originalLine startLine diffSide resolvedBy { login }
       comments(first: 50) { nodes { ${COMMENT} diffHunk state } }

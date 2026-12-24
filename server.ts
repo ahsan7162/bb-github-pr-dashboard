@@ -124,6 +124,7 @@ const detailSchema = z.object({
   headRefName: z.string(),
   headOid: z.string(),
   mergeMethod: z.enum(["MERGE", "SQUASH", "REBASE"]),
+  mergeMethods: z.array(z.enum(["MERGE", "SQUASH", "REBASE"])),
   baseRefName: z.string(),
   onDefaultBranch: z.boolean(),
   stackedOn: stackSchema,

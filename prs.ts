@@ -463,6 +463,8 @@ export interface PrDetail {
   headOid: string;
   /** The method GitHub's merge button would offer you first in this repo. */
   mergeMethod: MergeMethod;
+  /** Every method this repo allows. */
+  mergeMethods: MergeMethod[];
   baseRefName: string;
   onDefaultBranch: boolean;
   stackedOn: StackRef | null;
@@ -531,7 +533,7 @@ export interface RawDetail {
   baseRefName: string;
   reviewDecision: string | null;
   mergeable: string;
-  repository: { nameWithOwner: string; defaultBranchRef?: { name: string } | null; viewerDefaultMergeMethod?: MergeMethod };
+  repository: { nameWithOwner: string; defaultBranchRef?: { name: string } | null; viewerDefaultMergeMethod?: MergeMethod; squashMergeAllowed?: boolean; mergeCommitAllowed?: boolean; rebaseMergeAllowed?: boolean};
   reviewThreads: {
     nodes: {
       id?: string;
@@ -664,6 +666,9 @@ export function toDetail(raw: RawDetail, viewer = ""): PrDetail {
     headRefName: raw.headRefName,
     headOid: raw.headRefOid ?? "",
     mergeMethod: raw.repository.viewerDefaultMergeMethod ?? "MERGE",
+    mergeMethods: (
+      [["SQUASH", raw.repository.squashMergeAllowed], ["MERGE", raw.repository.mergeCommitAllowed], ["REBASE", raw.repository.rebaseMergeAllowed]] as const
+    ).flatMap(([method, allowed]) => (allowed ? [method] : [])),
     baseRefName: raw.baseRefName,
     ...stackOf(raw),
     changedFiles: raw.changedFiles ?? 0,

@@ -1919,18 +1919,64 @@ function UpdateBranchButton({ detail, onDone }: { detail: PrDetail; onDone: () =
 
 const MERGE_LABEL = { MERGE: "Merge", SQUASH: "Squash and merge", REBASE: "Rebase and merge" } as const;
 
+type MergeMethod = PrDetail["mergeMethod"];
+
+/** How to merge this repo's PRs: your last choice here, else what GitHub would offer first. */
+function useMergeMethod(detail: PrDetail) {
+  const storageKey = `bb-github-pr-dashboard:merge-method:${detail.repo}`;
+  const [method, setMethod] = useState<MergeMethod>(() => {
+    try {
+      const saved = localStorage.getItem(storageKey);
+      return detail.mergeMethods.find((m) => m === saved) ?? detail.mergeMethod;
+    } catch {
+      return detail.mergeMethod;
+    }
+  });
+  const choose = (next: MergeMethod) => {
+    setMethod(next);
+    try {
+      localStorage.setItem(storageKey, next);
+    } catch {
+      // storage can be unavailable; the choice then lasts for this visit
+    }
+  };
+  // The repo may have stopped allowing it since the page opened.
+  return { method: detail.mergeMethods.length === 0 || detail.mergeMethods.includes(method) ? method : detail.mergeMethod, choose };
+}
+
+/** Only where the repo leaves a choice. */
+function MethodPicker({ methods, value, onChange, disabled }: { methods: MergeMethod[]; value: MergeMethod; onChange: (m: MergeMethod) => void; disabled: boolean }) {
+  if (methods.length < 2) return null;
+  return (
+    <select
+      aria-label="Merge method"
+      value={value}
+      disabled={disabled}
+      onChange={(e) => onChange(e.target.value as MergeMethod)}
+      className="h-8 rounded-[var(--prd-radius-control)] border border-input bg-background px-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+    >
+      {methods.map((m) => (
+        <option key={m} value={m}>
+          {MERGE_LABEL[m]}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 /** Merge once every required check is green (every check when none is required), with a confirm step; merges the head commit those checks ran on. */
 function MergeButton({ detail, onDone }: { detail: PrDetail; onDone: () => void }) {
   const rpc = useRpc<typeof rpcContract>();
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const { method, choose } = useMergeMethod(detail);
   if (!canMerge(detail)) return null;
-  const label = MERGE_LABEL[detail.mergeMethod];
+  const label = MERGE_LABEL[method];
   const optional = detail.checks.filter((c) => c.status === "failing" || c.status === "pending").length;
   const run = async () => {
     setBusy(true);
     try {
-      await rpc.call("pr_merge", { prId: detail.id, headOid: detail.headOid, method: detail.mergeMethod });
+      await rpc.call("pr_merge", { prId: detail.id, headOid: detail.headOid, method });
       toast.success("Pull request merged");
       onDone();
     } catch (cause) {
@@ -1950,6 +1996,7 @@ function MergeButton({ detail, onDone }: { detail: PrDetail; onDone: () => void 
       <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirming(false)}>
         Cancel
       </Button>
+      <MethodPicker methods={detail.mergeMethods} value={method} onChange={choose} disabled={busy} />
       <Button size="sm" disabled={busy} onClick={() => void run()}>
         {busy ? "Merging…" : `Confirm ${label.toLowerCase()}`}
       </Button>
