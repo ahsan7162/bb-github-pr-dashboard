@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import type { ReactNode } from "react";
 import { UrlLink, definePluginApp, experimental_usePluginId, useBbNavigate, useRpc } from "@get-bb/plugin-sdk/app";
 import type { rpcContract } from "./server";
-import { matchesSearch, prFromUrl, type Pr, type PrList } from "./prs";
+import { SNOOZES, isSetAside, matchesSearch, prFromUrl, snoozeUntil, type Pr, type PrList, type SetAside } from "./prs";
 import "./tokens.css";
 import { PrDetailView, openedFromLink, type ListPosition } from "./detail";
 import { AlertListener, AlertsStrip, NotificationSettings, useAlertBadge } from "./alerts";
@@ -24,6 +24,7 @@ import {
   type Tone,
   reducedMotion,
   useArrive,
+  useMinute,
 } from "./parts";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -72,6 +73,17 @@ function saveList(key: string, values: string[]) {
     localStorage.setItem(key, JSON.stringify(values));
   } catch {
     // storage can be unavailable; the choice then lasts for this visit
+  }
+}
+
+// PRs marked Done or snoozed, by id.
+const ASIDE_KEY = "bb-github-pr-dashboard:set-aside";
+function loadAside(): Record<string, SetAside> {
+  try {
+    const v: unknown = JSON.parse(localStorage.getItem(ASIDE_KEY) ?? "{}");
+    return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, SetAside>) : {};
+  } catch {
+    return {};
   }
 }
 
@@ -206,7 +218,66 @@ function Verdict({ review }: { review: NonNullable<Pr["myReview"]> }) {
   );
 }
 
-function PrRow({ pr, askedYou, onOpen, showAuthor }: { pr: Pr; askedYou: boolean; onOpen: () => void; showAuthor: boolean }) {
+const ROW_CONTROL =
+  "rounded-[var(--prd-radius-control)] p-1 text-muted-foreground transition-colors duration-[var(--prd-hover)] ease-[var(--prd-ease-out)] hover:bg-accent hover:text-foreground";
+
+/** Done and Snooze on a row, or Bring back once it is set aside. */
+function AsideControls({ number, aside, onAside }: { number: number; aside: boolean; onAside: (choice: "done" | "back" | keyof typeof SNOOZES) => void }) {
+  if (aside) {
+    return (
+      <Button size="sm" variant="ghost" className="mt-2" aria-label={`Bring back #${number}`} onClick={() => onAside("back")}>
+        Bring back
+      </Button>
+    );
+  }
+  return (
+    <>
+      <button
+        type="button"
+        aria-label={`Done with #${number}`}
+        title="Done: hide until something new happens"
+        onClick={() => onAside("done")}
+        className={cn(ROW_CONTROL, "mt-3.5 outline-none focus-visible:ring-2 focus-visible:ring-ring")}
+      >
+        <Icon name="Check" className="size-3.5" aria-hidden />
+      </button>
+      <span title="Snooze" className={cn(ROW_CONTROL, "relative mt-3.5 inline-flex focus-within:ring-2 focus-within:ring-ring")}>
+        <Icon name="Clock" className="size-3.5" aria-hidden />
+        <select
+          aria-label={`Snooze #${number}`}
+          value=""
+          onChange={(e) => onAside(e.target.value as keyof typeof SNOOZES)}
+          className="absolute inset-0 w-full cursor-pointer opacity-0"
+        >
+          <option value="" disabled>
+            Snooze
+          </option>
+          {Object.entries(SNOOZES).map(([choice, label]) => (
+            <option key={choice} value={choice}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </span>
+    </>
+  );
+}
+
+function PrRow({
+  pr,
+  askedYou,
+  onOpen,
+  showAuthor,
+  aside,
+  onAside,
+}: {
+  pr: Pr;
+  askedYou: boolean;
+  onOpen: () => void;
+  showAuthor: boolean;
+  aside: boolean;
+  onAside: Parameters<typeof AsideControls>[0]["onAside"];
+}) {
   const state = prState(pr);
   const isOpen = state.label === "Open" || state.label === "Draft";
   const ci = isOpen ? CI[pr.ci] : null;
@@ -285,10 +356,11 @@ function PrRow({ pr, askedYou, onOpen, showAuthor }: { pr: Pr; askedYou: boolean
           aria-hidden
         />
       </button>
+      {isOpen ? <AsideControls number={pr.number} aside={aside} onAside={onAside} /> : null}
       <UrlLink
         href={pr.url}
         aria-label={`Open #${pr.number} on GitHub`}
-        className="mr-4 mt-3.5 rounded-[var(--prd-radius-control)] p-1 text-muted-foreground transition-colors duration-[var(--prd-hover)] ease-[var(--prd-ease-out)] hover:bg-accent hover:text-foreground"
+        className={cn(ROW_CONTROL, "mr-4 mt-3.5")}
       >
         <Icon name="ExternalLink" className="size-3.5" />
       </UrlLink>
@@ -433,7 +505,40 @@ function ListView({
   const showAll = () => setHidden(hidden.filter((r) => !repos.includes(r)));
   const hideAll = () => setHidden([...new Set([...hidden, ...repos])]);
   const filtering = query.trim() !== "" || hiddenCount > 0;
-  const matches = source?.items.filter((p) => !hidden.includes(p.repo) && matchesSearch(p, query));
+  const [asides, setAsides] = useState(loadAside);
+  const [showAside, setShowAside] = useState(false);
+  const now = useMinute() * 60_000; // a snooze that ends brings its row back while you watch
+  const isAside = (p: Pr) => !p.mergedAt && !p.closedAt && isSetAside(p, asides[p.id], now);
+  const setAside = (id: string, entry: SetAside | null) =>
+    setAsides((prev) => {
+      const { [id]: _, ...rest } = prev;
+      const next = Object.fromEntries([
+        // shortcut: Done entries of PRs you never see again stay until 500 newer ones push them out.
+        ...Object.entries(rest).filter(([, e]) => e.until === null || Date.parse(e.until) > Date.now()).slice(-499),
+        ...(entry ? [[id, entry] as const] : []),
+      ]);
+      try {
+        localStorage.setItem(ASIDE_KEY, JSON.stringify(next));
+      } catch {
+        // storage can be unavailable; the choice then lasts for this visit
+      }
+      return next;
+    });
+  const onAside = (pr: Pr, choice: "done" | "back" | keyof typeof SNOOZES) => {
+    if (choice === "back") return setAside(pr.id, null);
+    const until = choice === "done" ? null : snoozeUntil(choice, new Date()).toISOString();
+    // The row goes away, so focus moves to the one after it.
+    const rows = Array.from(root.current?.querySelectorAll<HTMLElement>("[data-pr-row]") ?? []);
+    const at = rows.findIndex((r) => r.dataset.prRow === pr.id);
+    if (!showAside) (rows[at + 1] ?? rows[at - 1])?.focus({ preventScroll: true });
+    setAside(pr.id, { updatedAt: pr.updatedAt, until });
+    toast(choice === "done" ? `#${pr.number} is done until something new happens` : `#${pr.number} snoozed ${SNOOZES[choice].replace(/^./, (c) => c.toLowerCase())}`, {
+      action: { label: "Undo", onClick: () => setAside(pr.id, null) },
+    });
+  };
+  const found = source?.items.filter((p) => !hidden.includes(p.repo) && matchesSearch(p, query));
+  const asideCount = found?.filter(isAside).length ?? 0;
+  const matches = showAside ? found : found?.filter((p) => !isAside(p));
   // Unfiltered, a tab shows the page prs_list loaded; filtered, up to MATCHES_SHOWN matches from everything.
   const items = matches?.slice(0, filtering ? MATCHES_SHOWN : (list?.items.length ?? 0));
   const inHidden = source?.items.filter((p) => hidden.includes(p.repo)).length ?? 0;
@@ -577,6 +682,11 @@ function ListView({
                 {inHidden} PR{inHidden === 1 ? "" : "s"} on this tab in hidden repos
               </span>
             ) : null}
+            {asideCount > 0 ? (
+              <Button variant="ghost" size="sm" aria-pressed={showAside} onClick={() => setShowAside(!showAside)}>
+                {asideCount} done or snoozed · {showAside ? "Hide" : "Show"}
+              </Button>
+            ) : null}
             {groups.length > 1 ? (
               <Button variant="ghost" size="sm" className="ml-auto" onClick={() => foldAll(!allFolded)}>
                 <Icon name={allFolded ? "ChevronDown" : "ChevronUp"} className="size-3.5" />
@@ -645,7 +755,7 @@ function ListView({
             <EmptyState icon="GitPullRequest">{EMPTY[tab]}</EmptyState>
           ) : items.length === 0 ? (
             <EmptyState icon="Search">
-              <span>No PRs on this tab match.</span>
+              <span>{asideCount > 0 && !query.trim() ? "Everything here is done or snoozed." : "No PRs on this tab match."}</span>
               <span className="flex gap-2">
                 {query.trim() ? (
                   <Button size="sm" variant="outline" onClick={() => setQuery("")}>
@@ -680,6 +790,8 @@ function ListView({
                           pr={pr}
                           askedYou={askedYou.includes(pr.id)}
                           onOpen={() => onOpen(pr)}
+                          aside={isAside(pr)}
+                          onAside={(choice) => onAside(pr, choice)}
                           showAuthor={tab === "review" || tab === "reviewed" || tab === "assigned"}
                         />
                       ))}
@@ -703,11 +815,11 @@ function ListView({
               <span>shows all keys</span>
             </p>
           ) : null}
-          {items.length < (filtering ? matches.length : source.total) ? (
+          {items.length < (filtering ? matches.length : source.total - (showAside ? 0 : asideCount)) ? (
             <p className="text-center text-xs text-muted-foreground">
               {filtering
                 ? `Showing the ${items.length} most recently updated of ${matches.length} matches.`
-                : `Showing the ${items.length} most recently updated of ${source.total}.${history ? " Search or pick repos to reach the older ones." : ""}`}
+                : `Showing the ${items.length + (showAside ? 0 : asideCount)} most recently updated of ${source.total}.${history ? " Search or pick repos to reach the older ones." : ""}`}
               {history && history.total > history.items.length ? ` GitHub search goes back ${history.items.length} PRs.` : ""}
             </p>
           ) : null}

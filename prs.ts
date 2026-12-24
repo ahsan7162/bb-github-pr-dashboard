@@ -1285,6 +1285,29 @@ export function findingsPrompt(pr: PromptPr, subjects: readonly FixSubject[]): s
   ].join("\n");
 }
 
+// ---- Done and snooze: hidden here only, GitHub knows nothing about it ----
+
+export interface SetAside {
+  /** The PR's last activity when you pressed Done; anything newer brings it back. */
+  updatedAt: string;
+  /** When a snooze ends; null for Done. */
+  until: string | null;
+}
+
+export function isSetAside(pr: Pick<Pr, "updatedAt">, entry: SetAside | undefined, now: number): boolean {
+  if (!entry) return false;
+  return entry.until === null ? pr.updatedAt <= entry.updatedAt : now < Date.parse(entry.until);
+}
+
+export const SNOOZES = { hour: "For 1 hour", tomorrow: "Until tomorrow, 9:00", monday: "Until Monday, 9:00" } as const;
+
+/** In your own time zone; on a Monday, "monday" means the next one. */
+export function snoozeUntil(choice: keyof typeof SNOOZES, now: Date): Date {
+  if (choice === "hour") return new Date(now.getTime() + 3_600_000);
+  const days = choice === "tomorrow" ? 1 : (8 - now.getDay()) % 7 || 7;
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate() + days, 9);
+}
+
 // ---- `bb prs`: the same data, for agents ----
 
 /** `list [tab]` or `show <owner/repo#n or PR URL>`; null for anything else. */

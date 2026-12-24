@@ -52,6 +52,9 @@ login (`gh auth login`) or a token; see [Requirements](#requirements).
 - **Search** by title, #number, repository or author. It matches every word you type.
 - **Repos** filters each tab to the repositories you pick, with Select all and
   Deselect all. Hidden repositories are remembered across restarts.
+- **Done** hides an open pull request until something new happens on it; **Snooze** hides it for an hour, until
+  tomorrow or until Monday. Both can be undone, stay on this computer and change nothing on GitHub, so the tab
+  counts still include them.
 - **Fold** a repository's group from its heading, or **Collapse all** and **Expand
   all**. Folds are remembered per tab.
 - On **Merged** and **Closed**, search and Repos cover your whole history (up to the

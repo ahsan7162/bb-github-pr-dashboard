@@ -19,6 +19,9 @@ const everyMinute = (tick: () => void) => {
   return () => clearInterval(timer);
 };
 
+/** The current minute, for anything that must notice time passing. */
+export const useMinute = () => useSyncExternalStore(everyMinute, () => Math.floor(Date.now() / 60_000));
+
 /** "5m ago", kept current; hover shows the exact time. */
 export function Ago({ iso }: { iso: string }) {
   const text = useSyncExternalStore(everyMinute, () => ago(iso));

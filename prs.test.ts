@@ -1,7 +1,7 @@
 // Run: node --test prs.test.ts   (Node 22.18+ strips the types itself)
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { canMerge, detailBlockersOf, jiraHref, jiraPrefixes, jiraSite, linkJira, findingsPrompt, fixSubjects, subjectKey, projectFor, linkCandidates, mergeAlerts, nextCheckMinutes, parsePrsArgs, prForAgent, agentTarget, canSubmitReview, checkOf, canDeleteBranch, failedRunIds, filesHeadOid, fixPrompt, repoOfRemote, matchesSearch, commentRange, commentTarget, fullPatch, prFromUrl, rangeFromSelection, diffWatch, latestChecks, parsePatch, pushText, reviewEvents, stackOf, threadStatus, toDetail, toFiles, toList, toPr, toWatched, withDetails, type AgentThread, type Alert, type RawDetail, type RawPr, type RawWatchPr, type Thread, type Watched } from "./prs.ts";
+import { canMerge, detailBlockersOf, jiraHref, jiraPrefixes, jiraSite, linkJira, findingsPrompt, fixSubjects, subjectKey, projectFor, linkCandidates, isSetAside, mergeAlerts, nextCheckMinutes, parsePrsArgs, prForAgent, agentTarget, canSubmitReview, checkOf, canDeleteBranch, failedRunIds, filesHeadOid, fixPrompt, repoOfRemote, matchesSearch, commentRange, commentTarget, fullPatch, prFromUrl, rangeFromSelection, diffWatch, latestChecks, parsePatch, pushText, reviewEvents, snoozeUntil, stackOf, threadStatus, toDetail, toFiles, toList, toPr, toWatched, withDetails, type AgentThread, type Alert, type RawDetail, type RawPr, type RawWatchPr, type Thread, type Watched } from "./prs.ts";
 import { detailsQuery, LIST_TABS, listQuery } from "./queries.ts";
 
 test("every tab's request also asks which PRs name you; only open tabs load details", () => {
@@ -290,6 +290,22 @@ test("files: renames keep the old path; binary and huge patches have no diff", (
     ["logo.png", null, null],
     ["big.json", null, null],
   ]);
+});
+
+test("done hides until new activity; a snooze until its time, whatever happens", () => {
+  const at = Date.parse("2026-12-24T10:00:00Z");
+  const done = { updatedAt: "2026-12-24T09:00:00Z", until: null };
+  assert.equal(isSetAside({ updatedAt: "2026-12-24T09:00:00Z" }, done, at), true);
+  assert.equal(isSetAside({ updatedAt: "2026-12-24T09:00:01Z" }, done, at), false);
+  assert.equal(isSetAside({ updatedAt: "2026-12-24T09:00:00Z" }, undefined, at), false);
+  const snoozed = { ...done, until: "2026-12-24T11:00:00Z" };
+  assert.equal(isSetAside({ updatedAt: "2026-12-24T10:30:00Z" }, snoozed, at), true);
+  assert.equal(isSetAside({ updatedAt: "2026-12-24T09:00:00Z" }, snoozed, at + 3_600_000), false);
+  const local = (d: Date) => [d.getMonth() + 1, d.getDate(), d.getHours(), d.getMinutes()];
+  assert.deepEqual(local(snoozeUntil("tomorrow", new Date(2026, 11, 31, 22, 15))), [1, 1, 9, 0]);
+  assert.deepEqual(local(snoozeUntil("monday", new Date(2026, 11, 24, 8))), [12, 28, 9, 0]); // a Thursday
+  assert.deepEqual(local(snoozeUntil("monday", new Date(2026, 11, 28, 8))), [1, 4, 9, 0]); // a Monday
+  assert.deepEqual(local(snoozeUntil("monday", new Date(2026, 11, 27, 8))), [12, 28, 9, 0]); // a Sunday
 });
 
 test("alerts: one waiting per PR, and no second notice until you looked", () => {
