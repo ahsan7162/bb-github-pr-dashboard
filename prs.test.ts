@@ -1,7 +1,7 @@
 // Run: node --test prs.test.ts   (Node 22.18+ strips the types itself)
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { canMerge, detailBlockersOf, jiraHref, jiraPrefixes, jiraSite, linkJira, findingsPrompt, fixSubjects, subjectKey, projectFor, linkCandidates, agentTarget, canSubmitReview, checkOf, fixPrompt, repoOfRemote, matchesSearch, commentRange, commentTarget, fullPatch, prFromUrl, rangeFromSelection, diffWatch, latestChecks, parsePatch, pushText, reviewEvents, stackOf, threadStatus, toDetail, toFiles, toList, toPr, toWatched, withDetails, type AgentThread, type RawDetail, type RawPr, type RawWatchPr, type Thread, type Watched } from "./prs.ts";
+import { canMerge, detailBlockersOf, jiraHref, jiraPrefixes, jiraSite, linkJira, findingsPrompt, fixSubjects, subjectKey, projectFor, linkCandidates, agentTarget, canSubmitReview, checkOf, filesHeadOid, fixPrompt, repoOfRemote, matchesSearch, commentRange, commentTarget, fullPatch, prFromUrl, rangeFromSelection, diffWatch, latestChecks, parsePatch, pushText, reviewEvents, stackOf, threadStatus, toDetail, toFiles, toList, toPr, toWatched, withDetails, type AgentThread, type RawDetail, type RawPr, type RawWatchPr, type Thread, type Watched } from "./prs.ts";
 
 const base: RawPr = {
   id: "PR_1",
@@ -72,6 +72,14 @@ test("separately loaded fields join their PR in list order; a PR without them is
   const list = toList(withDetails({ issueCount: 3, nodes: [...nodes, {}] }, [{ id: "C", mergeable: "CONFLICTING" }, null, { id: "A", reviewDecision: "REVIEW_REQUIRED" }]));
   assert.equal(list.total, 3);
   assert.deepEqual(list.items.map((p) => [p.id, p.blockers]), [["A", ["Awaiting review"]], ["C", ["Merge conflicts"]]]);
+});
+
+test("the files' commit comes from the first file that still exists; a deleted one links to the base", () => {
+  const file = (status: string, ref: string) => ({ filename: "a b.ts", status, additions: 1, deletions: 0, contents_url: `https://api.github.com/repos/o/r/contents/a%20b.ts?ref=${ref}` });
+  const [head, old] = ["a".repeat(40), "b".repeat(40)];
+  assert.equal(filesHeadOid([file("removed", old), file("modified", head)]), head);
+  assert.equal(filesHeadOid([file("removed", old)]), null);
+  assert.equal(filesHeadOid([]), null);
 });
 
 test("a check names its pipeline: the Actions workflow, else the CI app", () => {

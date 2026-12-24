@@ -153,9 +153,9 @@ const thread = (range: boolean) =>
 const threadVars = (range: boolean) =>
   "$path: String!, $line: Int!, $side: DiffSide!, $body: String!" + (range ? ", $startLine: Int!, $startSide: DiffSide!" : "");
 
-/** A new pending review holding its first line comment (or, with $event, posted at once). */
-export const reviewStartMutation = (range: boolean) => `mutation($prId: ID!, ${threadVars(range)}, $event: PullRequestReviewEvent) {
-  addPullRequestReview(input: { pullRequestId: $prId, event: $event, threads: [{ ${thread(range)} }] }) {
+/** A new pending review holding its first line comment (or, with $event, posted at once), on the commit the diff showed. */
+export const reviewStartMutation = (range: boolean) => `mutation($prId: ID!, ${threadVars(range)}, $event: PullRequestReviewEvent, $headOid: GitObjectID) {
+  addPullRequestReview(input: { pullRequestId: $prId, event: $event, commitOID: $headOid, threads: [{ ${thread(range)} }] }) {
     pullRequestReview { id state }
   }
 }`;

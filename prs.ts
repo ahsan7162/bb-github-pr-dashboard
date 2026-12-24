@@ -809,6 +809,7 @@ export interface RestFile {
   additions: number;
   deletions: number;
   patch?: string;
+  contents_url?: string;
 }
 
 export interface PrFile {
@@ -823,6 +824,11 @@ export interface PrFile {
 }
 
 const MAX_PATCH = 200_000;
+
+/** The commit these files were read at, from their links; a deleted file links to the base commit instead. */
+export function filesHeadOid(files: RestFile[]): string | null {
+  return files.find((f) => f.status !== "removed")?.contents_url?.match(/[?&]ref=([0-9a-f]{40})$/)?.[1] ?? null;
+}
 
 export function toFiles(files: RestFile[]): PrFile[] {
   return files.map((f) => ({

@@ -22,6 +22,7 @@ import {
   ALERTS_NEW,
   ALERTS_SEEN,
   diffWatch,
+  filesHeadOid,
   pushText,
   toDetail,
   toFiles,
@@ -248,6 +249,7 @@ export const rpcContract = defineRpcContract({
   pr_files: {
     input: prRef,
     output: z.object({
+      headOid: z.string().nullable(),
       files: z.array(
         z.object({
           path: z.string(),
@@ -281,6 +283,8 @@ export const rpcContract = defineRpcContract({
       .object({
         prId: nodeId,
         reviewId: nodeId.nullable(),
+        /** The commit the diff showed; only used when this starts a review. */
+        headOid: z.string().regex(/^[0-9a-f]{40}$/, "Expected a commit id").nullable(),
         path: z.string().min(1).max(1000).regex(/^[^\u0000-\u001f\u007f]+$/, "Invalid file path"),
         line: z.number().int().positive(),
         side: z.enum(["LEFT", "RIGHT"]),
@@ -656,7 +660,8 @@ export default async function plugin(bb: BbPluginApi) {
     pr_files: async ({ repo, number }) => {
       // shortcut: first 100 files (one REST page); paginate if PRs this large need it.
       const res = await github(`/repos/${repo}/pulls/${number}/files?per_page=100`);
-      return { files: toFiles((await res.json()) as RestFile[]) };
+      const files = (await res.json()) as RestFile[];
+      return { headOid: filesHeadOid(files), files: toFiles(files) };
     },
     pr_reply: async ({ threadId, body }) => {
       const data = await graphql<{ addPullRequestReviewThreadReply: { comment: { url: string; state: string } | null } | null }>(
@@ -723,7 +728,7 @@ export default async function plugin(bb: BbPluginApi) {
       if (!url) throw new Error("GitHub did not post the comment");
       return { url };
     },
-    pr_line_comment: async ({ prId, reviewId, path, line, side, startLine, startSide, body, mode }) => {
+    pr_line_comment: async ({ prId, reviewId, headOid, path, line, side, startLine, startSide, body, mode }) => {
       const range = startLine !== undefined && startSide !== undefined;
       const thread = { path, line, side, body, ...(range ? { startLine, startSide } : {}) };
       if (mode === "single" && reviewId) {
@@ -736,7 +741,7 @@ export default async function plugin(bb: BbPluginApi) {
       }
       const data = await graphql<{ addPullRequestReview: { pullRequestReview: { state: string } | null } | null }>(
         reviewStartMutation(range),
-        { prId, ...thread, event: mode === "single" ? "COMMENT" : null },
+        { prId, ...thread, headOid: headOid ?? undefined, event: mode === "single" ? "COMMENT" : null },
         { mutation: true },
       );
       const review = data.addPullRequestReview?.pullRequestReview;

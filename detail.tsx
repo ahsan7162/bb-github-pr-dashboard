@@ -457,11 +457,13 @@ const FILE_ICON: Record<string, { name: string; className: string }> = {
   removed: { name: "DiffRemoved", className: "text-destructive" },
   renamed: { name: "DiffRenamed", className: "text-muted-foreground" },
 };
-const cachedFiles = new Map<string, PrFile[]>();
+const cachedFiles = new Map<string, { headOid: string | null; files: PrFile[] }>();
 
 /** What a file needs to take line comments into your review. */
 interface ReviewContext {
   prId: string;
+  /** The commit the diff on screen was read at. */
+  headOid: string | null;
   prUrl: string;
   pendingReviewId: string | null;
   /** All review threads: published ones and your drafts both show under their lines. */
@@ -560,6 +562,7 @@ function FileDiff({
     const result = await rpc.call("pr_line_comment", {
       prId: review.prId,
       reviewId: review.pendingReviewId,
+      headOid: review.headOid,
       path: file.path,
       side: target.side,
       line: target.line,
@@ -865,26 +868,34 @@ function ReviewBar({
   );
 }
 
-/** The PR's changed files, fetched the first time the Files tab opens (the file list and the diffs share them). */
-function usePrFiles(repo: string, number: number, enabled: boolean) {
+/** The PR's changed files (the file list and the diffs share them): fetched when the Files tab first opens, and again after a push. */
+function usePrFiles(repo: string, number: number, headOid: string | undefined, enabled: boolean) {
   const key = `${repo}#${number}`;
   const rpc = useRpc<typeof rpcContract>();
-  const [files, setFiles] = useState<PrFile[] | null>(cachedFiles.get(key) ?? null);
+  const [loaded, setLoaded] = useState(cachedFiles.get(key) ?? null);
   const [error, setError] = useState<string | null>(null);
-  const requested = useRef(false);
-  useEffect(() => {
-    if (!enabled || requested.current) return;
-    requested.current = true;
+  const requested = useRef<string | undefined>(undefined);
+  const latest = useRef(0);
+  const load = useCallback(() => {
+    const request = ++latest.current;
+    setError(null);
     rpc.call("pr_files", { repo, number }).then(
       (r) => {
-        cachedFiles.set(key, r.files);
-        setFiles(r.files);
-        setError(null);
+        if (request !== latest.current) return;
+        cachedFiles.set(key, r);
+        setLoaded(r);
       },
-      (cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)),
+      (cause: unknown) => {
+        if (request === latest.current) setError(cause instanceof Error ? cause.message : String(cause));
+      },
     );
-  }, [enabled, rpc, repo, number, key]);
-  return { files, error };
+  }, [rpc, repo, number, key]);
+  useEffect(() => {
+    if (!enabled || headOid === undefined || requested.current === headOid) return;
+    requested.current = headOid;
+    load();
+  }, [enabled, headOid, load]);
+  return { files: loaded?.files ?? null, filesOid: loaded?.headOid ?? null, error, retry: load };
 }
 
 function FilesTab({
@@ -896,7 +907,9 @@ function FilesTab({
   pendingReviewId,
   threads,
   files,
+  filesOid,
   error,
+  onRetry,
   target,
   flash,
   onChanged,
@@ -909,7 +922,9 @@ function FilesTab({
   pendingReviewId: string | null;
   threads: Thread[];
   files: PrFile[] | null;
+  filesOid: string | null;
   error: string | null;
+  onRetry: () => void;
   target: string | null;
   flash: string | null;
   onChanged: () => void;
@@ -926,7 +941,7 @@ function FilesTab({
     }
   };
   const drafts = threads.filter((t) => t.isPending);
-  const review: ReviewContext = { prId, prUrl: `https://github.com/${repo}/pull/${number}`, pendingReviewId, threads, viewer, author, onSaved: onChanged };
+  const review: ReviewContext = { prId, headOid: filesOid, prUrl: `https://github.com/${repo}/pull/${number}`, pendingReviewId, threads, viewer, author, onSaved: onChanged };
   const bar = prId ? (
     <ReviewBar
       prId={prId}
@@ -937,19 +952,22 @@ function FilesTab({
       onSubmitted={onChanged}
     />
   ) : null;
-  if (error && !files) {
-    return (
-      <div role="alert" className="rounded-[var(--prd-radius-panel)] border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
-        {error}
-      </div>
-    );
-  }
+  const failed = error ? (
+    <div role="alert" className="flex flex-wrap items-center gap-2 rounded-[var(--prd-radius-panel)] border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
+      <span className="min-w-0 flex-1">{files ? `This diff may be out of date. ${error}` : error}</span>
+      <Button size="sm" variant="outline" onClick={onRetry}>
+        Retry
+      </Button>
+    </div>
+  ) : null;
+  if (failed && !files) return failed;
   if (!files) return <Skeleton rows={3} />;
   if (files.length === 0) return <EmptyState icon="FileDiff">No changed files.</EmptyState>;
   const additions = files.reduce((n, f) => n + f.additions, 0);
   const deletions = files.reduce((n, f) => n + f.deletions, 0);
   return (
     <div className="space-y-4">
+      {failed}
       {bar}
       <div className="flex flex-wrap items-center gap-2">
         <p className="text-xs text-muted-foreground">
@@ -2181,7 +2199,7 @@ export function PrDetailView({
   // The stack line below the title already says "Stacked on #N", with a link.
   const blockers = (detail ? detailBlockersOf(detail) : (summary?.blockers ?? [])).filter((b) => !b.startsWith("Stacked on"));
   const activeTab = tab ?? (detail ? firstTab(detail) : "checks");
-  const { files, error: filesError } = usePrFiles(repo, number, activeTab === "files");
+  const { files, filesOid, error: filesError, retry: retryFiles } = usePrFiles(repo, number, detail?.headOid, activeTab === "files");
   const failing = detail?.checks.filter((c) => c.status === "failing").length ?? 0;
   const unresolved = detail?.threads.filter((t) => !t.isResolved && !t.isPending).length ?? 0;
   const drafts = detail?.threads.filter((t) => t.isPending).length ?? 0;
@@ -2595,7 +2613,9 @@ export function PrDetailView({
                 pendingReviewId={detail.pendingReviewId}
                 threads={detail.threads}
                 files={files}
+                filesOid={filesOid}
                 error={filesError}
+                onRetry={retryFiles}
                 target={target?.id ?? null}
                 flash={flash}
                 onChanged={load}
