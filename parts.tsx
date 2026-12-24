@@ -403,12 +403,6 @@ export function Pill({ tone, icon, children }: { tone: Tone; icon?: string; chil
   );
 }
 
-export function blockerTone(blocker: string): Tone {
-  if (/conflict|failing|changes requested|unresolved/i.test(blocker)) return "bad";
-  if (/running|awaiting|^behind |^blocked /i.test(blocker)) return "warn";
-  return "neutral";
-}
-
 /** GitHub's PR state glyphs and colours, from a list row or a detail. */
 export function prState(pr: {
   isDraft: boolean;

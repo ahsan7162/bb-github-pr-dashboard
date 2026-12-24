@@ -1,7 +1,7 @@
 // The detail view for one PR: CI checks, changed files (with line comments and
 // review submission), review threads (with replies), the conversation (with a
 // comment box), and closing or reopening the PR.
-import { Component, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { Component, createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { toast } from "sonner";
 import { Markdown, UrlLink, experimental_useCodeTheme, useBbNavigate, useRpc, useSdk } from "@get-bb/plugin-sdk/app";
@@ -29,6 +29,12 @@ import {
   threadStatus,
   type CommentRange,
   type FixSubject,
+  blockerTone,
+  detailSteps,
+  commitsSinceReview,
+  leadBlocker,
+  prSteps,
+  saidByStops,
   type ReviewEvent,
   type CheckDetail, type Comment, type Pr, type PrCommit, type PrDetail, type Reviewer, type PrFile, type Thread, type TimelineEntry } from "./prs";
 import {
@@ -36,18 +42,24 @@ import {
   EmptyState,
   Kbd,
   KeyHelp,
+  INK,
+  LineBar,
   LineCount,
+  Orb,
   Pill,
+  RISE,
+  Route,
   Segmented,
   Skeleton,
   Spine,
   TONE_TEXT,
   Ago,
-  blockerTone,
   motionMs,
   prState,
   reducedMotion,
+  stagger,
   useArrive,
+  useGlide,
   type Tone,
 } from "./parts";
 import { useSeeAlerts } from "./alerts";
@@ -410,17 +422,15 @@ function CheckBar({ checks }: { checks: CheckDetail[] }) {
   const order: CheckDetail["status"][] = ["failing", "pending", "passing", "skipped"];
   const counts = order.map((s) => [s, checks.filter((c) => c.status === s).length] as const);
   return (
-    <div className="space-y-3 rounded-[var(--prd-radius-panel)] border border-border p-4">
-      <div className="flex h-2 overflow-hidden rounded-full bg-muted" aria-hidden>
-        {counts.map(([s, n]) =>
-          n > 0 ? <div key={s} className={STATUS[s].bar} style={{ width: `${(n / checks.length) * 100}%` }} /> : null,
-        )}
+    <div className="min-w-0 flex-1 space-y-3">
+      <div className="flex h-2.5 origin-left gap-1 animate-[prd-fill_600ms_cubic-bezier(0.22,1,0.36,1)] motion-reduce:animate-none" aria-hidden>
+        {counts.map(([s, n]) => (n > 0 ? <div key={s} className={cn("rounded-full", STATUS[s].bar)} style={{ flexGrow: n }} /> : null))}
       </div>
-      <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
-        {counts.map(([s, n]) => (
-          <span key={s} className={cn("inline-flex items-center gap-1", n > 0 ? TONE_TEXT[STATUS[s].tone] : "text-muted-foreground")}>
-            <Icon name={STATUS[s].icon} className="size-3.5" aria-hidden />
-            {n} {s === "pending" ? "running" : s === "passing" ? "passed" : s}
+      <div className="flex flex-wrap gap-x-5 gap-y-1 text-sm">
+        {counts.filter(([, n]) => n > 0).map(([s, n]) => (
+          <span key={s} className="inline-flex items-center gap-1.5 text-muted-foreground">
+            <Icon name={STATUS[s].icon} className={cn("size-4", TONE_TEXT[STATUS[s].tone])} aria-hidden />
+            <span className="font-semibold tabular-nums text-foreground">{n}</span> {s === "pending" ? "running" : s === "passing" ? "passed" : s}
           </span>
         ))}
       </div>
@@ -429,12 +439,17 @@ function CheckBar({ checks }: { checks: CheckDetail[] }) {
 }
 
 /** `live`: the page reloads itself while this runs, so a turning ring is true. */
+/** A card's state, as colour that fades out from its top edge. */
+function Tint({ tone }: { tone: Tone }) {
+  return <span className={cn("pointer-events-none absolute inset-0 -z-10 m-0 rounded-[inherit] bg-[linear-gradient(to_bottom,color-mix(in_oklab,currentColor_12%,transparent),transparent_7rem)]", TONE_TEXT[tone])} aria-hidden />;
+}
+
 function AttentionCheck({ check, live }: { check: CheckDetail; live: boolean }) {
   const failing = check.status === "failing";
   return (
-    <div className="group relative space-y-3 rounded-[var(--prd-radius-panel)] border border-border py-4 pl-6 pr-4">
-      <Spine tone={failing ? "bad" : "warn"} />
-      <div className="flex items-start gap-2.5">
+    <div className="relative isolate space-y-3 rounded-[var(--prd-radius-panel)] p-4 ring-1 ring-inset ring-border">
+      <Tint tone={failing ? "bad" : "warn"} />
+      <div className="relative flex items-start gap-2.5">
         {live && !failing ? (
           <span className="mt-0.5 size-4 shrink-0 rounded-full border-2 border-warning/30 border-t-warning motion-safe:animate-spin" aria-hidden />
         ) : (
@@ -557,20 +572,23 @@ function ChecksTab({ repo, checks, live, onRerun }: { repo: string; checks: Chec
   const rest = checks.filter((c) => c.status === "passing" || c.status === "skipped");
   return (
     <div className="space-y-6">
-      <CheckBar checks={checks} />
-      <RerunButton repo={repo} checks={checks} onDone={onRerun} />
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-4">
+        <CheckBar checks={checks} />
+        <RerunButton repo={repo} checks={checks} onDone={onRerun} />
+      </div>
       {attention.length > 0 ? (
-        <div className="space-y-2">
+        <div className="space-y-3">
           {attention.map((c, i) => (
             <AttentionCheck key={`${c.workflow}-${c.name}-${i}`} check={c} live={live} />
           ))}
         </div>
       ) : null}
       {rest.length > 0 ? (
-        <ul className="divide-y divide-border overflow-hidden rounded-[var(--prd-radius-panel)] border border-border">
+        <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))] gap-3">
           {rest.map((c, i) => (
-            <li key={i} className="flex items-center gap-3 px-4 py-3 text-sm">
-              <Icon name={STATUS[c.status].icon} className={cn("size-4 shrink-0", TONE_TEXT[STATUS[c.status].tone])} aria-hidden />
+            <li key={i} style={stagger(i)} className={cn("relative flex items-center gap-3 rounded-[var(--prd-radius-panel)] px-4 py-3 text-sm", RISE)}>
+              <span className={cn("absolute inset-0 rounded-[inherit] bg-current opacity-[0.06]", TONE_TEXT[STATUS[c.status].tone])} aria-hidden />
+              <Icon name={STATUS[c.status].icon} className={cn("size-5 shrink-0", TONE_TEXT[STATUS[c.status].tone])} aria-hidden />
               <div className="min-w-0 flex-1">{checkName(c)}</div>
               {c.isRequired ? <Pill tone="neutral">Required</Pill> : null}
               {c.url ? (
@@ -1321,7 +1339,7 @@ function ThreadCard({
   onPosted: () => void;
   /** Under its line in the Files view: a tinted band, without the file path or diff snippet the diff already shows. */
   inline?: boolean;
-  /** Just jumped to: the spine widens for a moment. */
+  /** Just jumped to: the spine widens, or the card is outlined, for a moment. */
   wide?: boolean;
   /** In the Comments view, when the thread's line is in the current diff. */
   onShowInDiff?: () => void;
@@ -1362,16 +1380,19 @@ function ThreadCard({
       </Pill>
     ),
   }[threadStatus(thread, viewer, author)];
+  const tone = threadTone(thread, viewer, author);
   return (
     <article
       data-jump={thread.id || undefined}
       className={cn(
         "group relative scroll-mt-24 space-y-4",
-        inline ? "border-y border-border bg-muted/30 py-4 pl-6 pr-4" : "py-6 pl-6",
+        inline
+          ? "border-y border-border bg-muted/30 py-4 pl-6 pr-4"
+          : cn("isolate rounded-[var(--prd-radius-panel)] p-5 ring-inset transition-shadow duration-300", wide ? "ring-2 ring-ring" : "ring-1 ring-border"),
       )}
     >
-      <Spine tone={threadTone(thread, viewer, author)} wide={wide} />
-      <header className="flex flex-wrap items-center gap-2">
+      {inline ? <Spine tone={tone} wide={wide} /> : <Tint tone={tone} />}
+      <header className="relative flex flex-wrap items-center gap-2">
         {inline ? (
           <span className="text-xs text-muted-foreground">
             {thread.startLine && thread.startLine !== thread.line ? `Lines ${lineLabel(thread)}` : `Line ${thread.line}`}
@@ -1480,8 +1501,8 @@ function ThreadsTab({
   // On your PR: threads waiting on you. On someone else's: threads the author answered.
   const waiting = open.filter((t) => threadStatus(t, viewer, author) === (yours ? "waiting-on-you" : "author-replied")).length;
   return (
-    <div className="space-y-2">
-      <div className="flex flex-wrap items-center gap-2">
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-3">
         <Segmented
           label="Thread status"
           value={filter}
@@ -1500,7 +1521,7 @@ function ThreadsTab({
       {shown.length === 0 ? (
         <EmptyState icon="CircleCheck">{filter === "unresolved" ? "Every thread is resolved." : "No resolved threads yet."}</EmptyState>
       ) : (
-        <div className="divide-y divide-border">
+        <div className="space-y-4">
           {shown.map((t, i) => (
             <ThreadCard
               key={t.id || `${filter}-${i}`}
@@ -1668,18 +1689,20 @@ function CommitsTab({ commits, total, prUrl, myReviewOid }: { commits: PrCommit[
           </UrlLink>
         </p>
       ) : null}
-      <ol className="space-y-1">
+      <ol className="relative space-y-1 before:absolute before:bottom-6 before:left-7 before:top-6 before:w-px before:bg-border">
         {commits.map((c, i) => (
-          <li key={c.oid}>
+          <li key={c.oid} style={stagger(i)} className={RISE}>
             {i === reviewed ? (
-              <p className={cn("mb-1 mt-3 flex items-center gap-2 text-xs font-medium", i > 0 ? TONE_TEXT.warn : "text-muted-foreground")}>
+              <p className={cn("relative mb-1 mt-3 flex items-center gap-2 bg-background py-1 pl-[1.3rem] text-xs font-medium", i > 0 ? TONE_TEXT.warn : "text-muted-foreground")}>
                 <Icon name="Eye" className="size-3.5" aria-hidden />
                 {i > 0 ? `Your latest review was here; ${i} new ${i === 1 ? "commit" : "commits"} above` : "Your latest review was on this commit"}
               </p>
             ) : null}
-            <div className="relative flex items-center gap-3 rounded-[var(--prd-radius-control)] px-3 py-2 hover:bg-muted/60">
+            <div className="relative flex items-center gap-4 rounded-[var(--prd-radius-panel)] px-3 py-2.5 transition-colors duration-[var(--prd-hover)] hover:bg-muted/60">
               {reviewed > 0 && i < reviewed ? <Spine tone="warn" /> : null}
-              <Avatar login={c.author} url={c.avatarUrl} size={24} />
+              <span className="rounded-full ring-4 ring-background">
+                <Avatar login={c.author} url={c.avatarUrl} size={32} />
+              </span>
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-medium" title={c.headline}>
                   {c.headline}
@@ -2632,19 +2655,18 @@ export function PrDetailView({
   const unresolved = detail?.threads.filter((t) => !t.isResolved && !t.isPending).length ?? 0;
   const drafts = detail?.threads.filter((t) => t.isPending).length ?? 0;
   const comments = detail?.timeline.filter((e) => e.url !== detail.url).length ?? 0;
-  // Commits since your latest review, when that review is on one of the commits loaded.
-  const reviewedAt = detail?.myReviewOid ? detail.commits.findIndex((c) => c.oid === detail.myReviewOid) : -1;
-  // Not found (a force-push, or older than the last 100): everything loaded came after it.
-  const newCommits = detail?.state !== "OPEN" || !detail.myReviewOid ? 0 : reviewedAt === -1 ? detail.commits.length : reviewedAt;
-  const headTone: Tone = blockers.some((b) => blockerTone(b) === "bad")
-    ? "bad"
-    : blockers.some((b) => blockerTone(b) === "warn")
-      ? "warn"
-      : state.label === "Merged"
-        ? "merged"
-        : state.label === "Open" && (detail || summary)
-          ? "good"
-          : "neutral";
+  const newCommits = detail ? commitsSinceReview(detail) : 0;
+  const isOpen = (detail || summary) && (state.label === "Open" || state.label === "Draft");
+  const mergeable = !!detail && canMerge(detail);
+  const approved = (detail ?? summary)?.reviewDecision === "APPROVED";
+  const lead = mergeable ? undefined : leadBlocker(blockers);
+  const headTone: Tone = !detail && !summary ? "neutral" : !isOpen ? state.tone : lead ? blockerTone(lead) : "good";
+  const steps = !isOpen ? null : detail ? detailSteps(detail) : summary ? prSteps(summary) : null;
+  // Every check, while the step's words name the ones that decide.
+  const shares = (["passing", "failing", "pending"] as const).map((status) => ({
+    n: detail?.checks.filter((c) => c.status === status).length ?? 0,
+    tone: STATUS[status].tone,
+  }));
 
   // ---- Jumps: a file from the file list, a comment from Show in diff, or the keys ----
   const page = useRef<HTMLDivElement>(null);
@@ -2813,9 +2835,7 @@ export function PrDetailView({
       ]}
     />
     <div ref={page} tabIndex={-1} className="space-y-6 outline-none">
-      {/* The header band: the blocker is the headline. */}
-      <header className="group relative space-y-3 border-b border-border pb-6 pl-6">
-        <Spine tone={headTone} />
+      <header className="space-y-3">
         <div className="flex flex-wrap items-center gap-1">
           <Button variant="ghost" size="sm" onClick={onBack} className="-ml-2">
             <Icon name="ArrowLeft" className="size-4" />
@@ -2904,115 +2924,144 @@ export function PrDetailView({
             {detail ? <PrMenu pr={detail} onRefresh={load} onClose={() => setConfirmClose(true)} onLink={() => setLinking(true)} /> : null}
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-          <Pill tone={state.tone} icon={state.icon}>
-            {state.label}
-          </Pill>
-          <span className="truncate tabular-nums">
-            {repo}#{number}
-          </span>
-        </div>
-        {detail && editing ? (
-          <InlineEdit
-            key={detail.id}
-            value={detail.title}
-            label="Title"
-            onCancel={() => setEditing(false)}
-            onSave={async (title) => {
-              await rpc.call("pr_edit", { prId: detail.id, title });
-              toast.success("Title updated");
-              setEditing(false);
-              load();
-              onStateChanged();
-            }}
+        {/* The card: what this PR is, what stops it, and the way to a merge. Keyed, so the next PR's builds up again. */}
+        <div key={key} className="group relative space-y-5 overflow-hidden rounded-[var(--prd-radius-panel)] border border-border p-5 @2xl:p-6">
+          <span
+            aria-hidden
+            className={cn(
+              "pointer-events-none absolute inset-0 m-0 bg-[radial-gradient(640px_circle_at_0%_0%,color-mix(in_oklab,currentColor_16%,transparent),transparent)] transition-colors duration-500 motion-reduce:transition-none",
+              TONE_TEXT[headTone],
+            )}
           />
-        ) : (
-          <div className="flex items-start gap-1.5">
-            <h2 className="min-w-0 text-[length:var(--prd-text-title)] font-semibold leading-snug">
-              <JiraTitle title={detail?.title ?? summary?.title ?? key} />
-            </h2>
-            {detail?.canEdit ? <EditButton label="Edit title" onClick={() => setEditing(true)} /> : null}
+          <div className="relative flex items-start gap-5">
+            <span className="hidden animate-[prd-pop_480ms_cubic-bezier(0.22,1,0.36,1)] motion-reduce:animate-none @xl:block">
+              <Orb icon={state.icon} label={state.label} tone={headTone} steps={steps} size={72} live={running} celebrate={justMerged} />
+            </span>
+            <div className="min-w-0 flex-1 space-y-2.5">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                <Pill tone={state.tone} icon={state.icon}>
+                  {state.label}
+                </Pill>
+                <span className="truncate tabular-nums">
+                  {repo}#{number}
+                </span>
+              </div>
+              {detail && editing ? (
+                <InlineEdit
+                  key={detail.id}
+                  value={detail.title}
+                  label="Title"
+                  onCancel={() => setEditing(false)}
+                  onSave={async (title) => {
+                    await rpc.call("pr_edit", { prId: detail.id, title });
+                    toast.success("Title updated");
+                    setEditing(false);
+                    load();
+                    onStateChanged();
+                  }}
+                />
+              ) : (
+                <div className="flex items-start gap-1.5">
+                  <h2 className="min-w-0 text-[length:var(--prd-text-title)] font-semibold leading-snug">
+                    <JiraTitle title={detail?.title ?? summary?.title ?? key} />
+                  </h2>
+                  {detail?.canEdit ? <EditButton label="Edit title" onClick={() => setEditing(true)} /> : null}
+                </div>
+              )}
+              {detail ? (
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs text-muted-foreground">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Avatar login={detail.author} url={detail.authorAvatarUrl} size={18} />
+                    <span className="font-medium text-foreground">{detail.author}</span>
+                  </span>
+                  <span>
+                    {state.label === "Merged" ? "merged" : state.label === "Closed" ? "wanted to merge" : "wants to merge"}
+                  </span>
+                  <BranchName name={detail.headRefName} />
+                  <Icon name="ArrowRight" className="size-3" aria-hidden />
+                  <BranchName name={detail.baseRefName} />
+                  <span className="ml-1 inline-flex items-center gap-1.5">
+                    <LineCount additions={detail.additions} deletions={detail.deletions} />
+                    <LineBar additions={detail.additions} deletions={detail.deletions} />
+                    <span>
+                      in {detail.changedFiles} {detail.changedFiles === 1 ? "file" : "files"}
+                    </span>
+                  </span>
+                </div>
+              ) : null}
+              {detail && (detail.reviewers.length > 0 || detail.labels.length > 0) ? (
+                <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-muted-foreground">
+                  {detail.reviewers.length > 0 ? (
+                    <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                      <span>Reviewers</span>
+                      {detail.reviewers.map((r) => (
+                        <ReviewerChip key={r.name} reviewer={r} />
+                      ))}
+                    </span>
+                  ) : null}
+                  {detail.labels.length > 0 ? (
+                    <span className="inline-flex flex-wrap items-center gap-1.5">
+                      <span className="mr-0.5">Labels</span>
+                      {detail.labels.map((l) => (
+                        <span key={l.name} className="inline-flex items-center gap-1.5 rounded-full border border-border px-2 py-0.5 text-foreground">
+                          <span className="size-2 shrink-0 rounded-full bg-muted-foreground" style={l.color ? { background: `#${l.color}` } : undefined} aria-hidden />
+                          {l.name}
+                        </span>
+                      ))}
+                    </span>
+                  ) : null}
+                </div>
+              ) : null}
+              {detail && (detail.stackedOn || !detail.onDefaultBranch || stackedAbove.length > 0) ? (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
+                  <Icon name="Layers" className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                  {detail.stackedOn ? (
+                    <span className="min-w-0">
+                      Stacked on{" "}
+                      <button onClick={() => onOpenPr(repo, detail.stackedOn!.number)} className="font-medium hover:underline">
+                        #{detail.stackedOn.number} {detail.stackedOn.title}
+                      </button>
+                    </span>
+                  ) : !detail.onDefaultBranch ? (
+                    <span>
+                      Based on <code className="font-mono">{detail.baseRefName}</code>, not the default branch
+                    </span>
+                  ) : null}
+                  {stackedAbove.map((p) => (
+                    <button key={p.id} onClick={() => onOpenPr(p.repo, p.number)} className="text-muted-foreground hover:text-foreground hover:underline">
+                      #{p.number} is stacked on this
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
           </div>
-        )}
-        {detail ? (
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs text-muted-foreground">
-            <span className="inline-flex items-center gap-1.5">
-              <Avatar login={detail.author} url={detail.authorAvatarUrl} size={18} />
-              <span className="font-medium text-foreground">{detail.author}</span>
-            </span>
-            <span>
-              {state.label === "Merged" ? "merged" : state.label === "Closed" ? "wanted to merge" : "wants to merge"}
-            </span>
-            <BranchName name={detail.headRefName} />
-            <Icon name="ArrowRight" className="size-3" aria-hidden />
-            <BranchName name={detail.baseRefName} />
-            <span className="ml-1 inline-flex items-center gap-1.5">
-              <LineCount additions={detail.additions} deletions={detail.deletions} />
-              <span>
-                in {detail.changedFiles} {detail.changedFiles === 1 ? "file" : "files"}
-              </span>
-            </span>
-          </div>
-        ) : null}
-        {detail && (detail.reviewers.length > 0 || detail.labels.length > 0) ? (
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-muted-foreground">
-            {detail.reviewers.length > 0 ? (
-              <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1.5">
-                <span>Reviewers</span>
-                {detail.reviewers.map((r) => (
-                  <ReviewerChip key={r.name} reviewer={r} />
-                ))}
-              </span>
-            ) : null}
-            {detail.labels.length > 0 ? (
-              <span className="inline-flex flex-wrap items-center gap-1.5">
-                <span className="mr-0.5">Labels</span>
-                {detail.labels.map((l) => (
-                  <span key={l.name} className="inline-flex items-center gap-1.5 rounded-full border border-border px-2 py-0.5 text-foreground">
-                    <span className="size-2 shrink-0 rounded-full bg-muted-foreground" style={l.color ? { background: `#${l.color}` } : undefined} aria-hidden />
-                    {l.name}
+          {steps ? (
+            <div className="relative flex flex-col gap-3 rounded-[calc(var(--prd-radius-panel)-4px)] p-3 @2xl:px-4 @5xl:flex-row @5xl:items-center @5xl:gap-6">
+              <span className={cn("absolute inset-0 rounded-[inherit] bg-current opacity-10", TONE_TEXT[headTone])} aria-hidden />
+              <div className="relative flex flex-wrap items-center gap-x-4 gap-y-1 pl-1">
+                <span className={TONE_TEXT[headTone]}>
+                  <span className={cn("text-lg font-semibold tracking-tight", INK)}>
+                    {lead ?? (approved ? "Approved, ready to merge" : mergeable ? "Ready to merge" : "Nothing blocking")}
+                  </span>
+                </span>
+                {/* The stops say the rest. */}
+                {blockers.filter((b) => b !== lead && !saidByStops(b)).map((b) => (
+                  <span key={b} className={cn("inline-flex items-center gap-1.5 text-sm", TONE_TEXT[blockerTone(b)])}>
+                    <span className="size-1.5 rounded-full bg-current" aria-hidden />
+                    <span className={INK}>{b}</span>
                   </span>
                 ))}
-              </span>
-            ) : null}
-          </div>
-        ) : null}
-        {detail && (detail.stackedOn || !detail.onDefaultBranch || stackedAbove.length > 0) ? (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
-            <Icon name="Layers" className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-            {detail.stackedOn ? (
-              <span className="min-w-0">
-                Stacked on{" "}
-                <button onClick={() => onOpenPr(repo, detail.stackedOn!.number)} className="font-medium hover:underline">
-                  #{detail.stackedOn.number} {detail.stackedOn.title}
-                </button>
-              </span>
-            ) : !detail.onDefaultBranch ? (
-              <span>
-                Based on <code className="font-mono">{detail.baseRefName}</code>, not the default branch
-              </span>
-            ) : null}
-            {stackedAbove.map((p) => (
-              <button key={p.id} onClick={() => onOpenPr(p.repo, p.number)} className="text-muted-foreground hover:text-foreground hover:underline">
-                #{p.number} is stacked on this
-              </button>
-            ))}
-          </div>
-        ) : null}
-        {blockers.length > 0 ? (
-          <div className="flex flex-wrap items-center gap-2">
-            {state.label === "Open" || state.label === "Draft" ? (
-              <span className={cn("text-xs font-medium", TONE_TEXT[headTone])}>
-                {detail && canMerge(detail) ? "Still open:" : "Not mergeable yet:"}
-              </span>
-            ) : null}
-            {blockers.map((b) => (
-              <Pill key={b} tone={blockerTone(b)}>
-                {b}
-              </Pill>
-            ))}
-          </div>
-        ) : null}
+              </div>
+              <Route
+                steps={steps}
+                checks={detail ? shares : undefined}
+                live={running}
+                onStep={(step) => setTab(({ checks: "checks", review: "conversation", comments: "threads" } as const)[step])}
+              />
+            </div>
+          ) : null}
+        </div>
       </header>
 
       {error ? (
