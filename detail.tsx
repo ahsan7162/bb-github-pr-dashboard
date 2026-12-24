@@ -601,8 +601,8 @@ function FileDiff({
             <div key={t.id} className="relative space-y-3 border-y border-border bg-muted/30 py-4 pl-6 pr-4">
               <Spine tone="warn" />
               {t.startLine && t.startLine !== t.line ? <p className="text-xs text-muted-foreground">Lines {lineLabel(t)}</p> : null}
-              {t.comments.map((c, ci) => (
-                <CommentBlock key={ci} comment={c} onDeleted={review.onSaved}>
+              {t.comments.map((c) => (
+                <CommentBlock key={c.url} comment={c} onDeleted={review.onSaved}>
                   <Pill tone="warn">Pending</Pill>
                 </CommentBlock>
               ))}
@@ -1042,6 +1042,7 @@ function DeleteComment({ comment, kind, onDeleted }: { comment: Comment; kind: "
       onDeleted();
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : String(cause));
+    } finally {
       setBusy(false);
       setConfirming(false);
     }
@@ -1192,8 +1193,8 @@ function ThreadCard({
       </header>
       {thread.diffHunk && !inline ? <Hunk hunk={thread.diffHunk} /> : null}
       <div className="space-y-4">
-        {thread.comments.map((c, i) => (
-          <CommentBlock key={i} comment={c} onDeleted={onPosted} />
+        {thread.comments.map((c) => (
+          <CommentBlock key={c.url} comment={c} onDeleted={onPosted} />
         ))}
         {replying ? (
           <Composer
@@ -1419,10 +1420,10 @@ function ConversationTab({
 function Timeline({ timeline, onDeleted }: { timeline: TimelineEntry[]; onDeleted: () => void }) {
   return (
     <ol className="relative space-y-6 before:absolute before:bottom-0 before:left-4 before:top-0 before:w-px before:bg-border">
-      {timeline.map((entry, i) => {
+      {timeline.map((entry) => {
         const review = entry.reviewState ? REVIEW[entry.reviewState] : undefined;
         return (
-          <li key={i} className="relative flex gap-3">
+          <li key={entry.url} className="relative flex gap-3">
             <span className="relative z-10 rounded-full ring-4 ring-background">
               <Avatar login={entry.author} url={entry.avatarUrl} size={32} />
             </span>
