@@ -929,8 +929,10 @@ export function commentRange(rows: DiffLine[], a: number, b: number): CommentRan
 
 export type MergeMethod = "MERGE" | "SQUASH" | "REBASE";
 
-/** Open, not a draft, no conflicts, and at least one check with every check green; GitHub enforces the rest. */
-export function canMerge(d: Pick<PrDetail, "state" | "isDraft" | "conflicts" | "checks" | "headOid">): boolean {
+/** Open, not a draft, no conflicts, no review in the way, and at least one check with every deciding check green; GitHub enforces the rest. */
+export function canMerge(d: Pick<PrDetail, "state" | "isDraft" | "conflicts" | "checks" | "headOid" | "reviewDecision">): boolean {
+  // Checked here too: GitHub can let a repo admin merge past a missing review.
+  if (d.reviewDecision === "REVIEW_REQUIRED" || d.reviewDecision === "CHANGES_REQUESTED") return false;
   return d.state === "OPEN" && !d.isDraft && !d.conflicts && d.headOid !== "" &&
     d.checks.length > 0 && decidingChecks(d.checks).every((c) => c.status === "passing" || c.status === "skipped");
 }

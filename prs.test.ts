@@ -593,6 +593,7 @@ test("fix subjects: resolved threads drop out, same-named checks in two workflow
 
 test("only required checks decide a merge; with none required, every check does", () => {
   const raw = structuredClone(rawDetail);
+  raw.reviewDecision = "APPROVED";
   raw.headRefOid = "a".repeat(40);
   const [ok, bad] = raw.commits.nodes[0]!.commit.statusCheckRollup!.contexts.nodes;
   assert.equal(canMerge(toDetail(raw)), false);
@@ -604,8 +605,9 @@ test("only required checks decide a merge; with none required, every check does"
   assert.ok(detailBlockersOf(toDetail(raw)).includes("CI failing (1 check)"));
 });
 
-test("merge only when open, not a draft, conflict-free and every check green", () => {
+test("merge only when open, not a draft, conflict-free, every check green and no review in the way", () => {
   const green = structuredClone(rawDetail);
+  green.reviewDecision = "APPROVED";
   green.headRefOid = "a".repeat(40);
   green.repository.viewerDefaultMergeMethod = "SQUASH";
   green.commits.nodes[0]!.commit.statusCheckRollup!.contexts.nodes[1]!.state = "SUCCESS";
@@ -618,5 +620,8 @@ test("merge only when open, not a draft, conflict-free and every check green", (
   assert.equal(canMerge({ ...d, isDraft: true }), false);
   assert.equal(canMerge({ ...d, conflicts: true }), false);
   assert.equal(canMerge({ ...d, state: "CLOSED" }), false);
+  assert.equal(canMerge({ ...d, reviewDecision: null }), true);
+  assert.equal(canMerge({ ...d, reviewDecision: "REVIEW_REQUIRED" }), false);
+  assert.equal(canMerge({ ...d, reviewDecision: "CHANGES_REQUESTED" }), false);
   assert.equal(toDetail(rawDetail).mergeMethod, "MERGE");
 });
