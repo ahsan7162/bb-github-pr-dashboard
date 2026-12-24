@@ -509,21 +509,21 @@ function ListView({
   const [showAside, setShowAside] = useState(false);
   const now = useMinute() * 60_000; // a snooze that ends brings its row back while you watch
   const isAside = (p: Pr) => !p.mergedAt && !p.closedAt && isSetAside(p, asides[p.id], now);
-  const setAside = (id: string, entry: SetAside | null) =>
-    setAsides((prev) => {
-      const { [id]: _, ...rest } = prev;
-      const next = Object.fromEntries([
-        // shortcut: Done entries of PRs you never see again stay until 500 newer ones push them out.
-        ...Object.entries(rest).filter(([, e]) => e.until === null || Date.parse(e.until) > Date.now()).slice(-499),
-        ...(entry ? [[id, entry] as const] : []),
-      ]);
-      try {
-        localStorage.setItem(ASIDE_KEY, JSON.stringify(next));
-      } catch {
-        // storage can be unavailable; the choice then lasts for this visit
-      }
-      return next;
-    });
+  // Works from storage, not this page's copy: Undo can come after you left the list, or from another bb window.
+  const setAside = (id: string, entry: SetAside | null) => {
+    const { [id]: _, ...rest } = loadAside();
+    const next = Object.fromEntries([
+      // shortcut: Done entries of PRs you never see again stay until 500 newer ones push them out.
+      ...Object.entries(rest).filter(([, e]) => e.until === null || Date.parse(e.until) > Date.now()).slice(-499),
+      ...(entry ? [[id, entry] as const] : []),
+    ]);
+    try {
+      localStorage.setItem(ASIDE_KEY, JSON.stringify(next));
+    } catch {
+      // storage can be unavailable; the choice then lasts for this visit
+    }
+    setAsides(next);
+  };
   const onAside = (pr: Pr, choice: "done" | "back" | keyof typeof SNOOZES) => {
     if (choice === "back") return setAside(pr.id, null);
     const until = choice === "done" ? null : snoozeUntil(choice, new Date()).toISOString();
