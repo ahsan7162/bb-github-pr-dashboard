@@ -197,7 +197,7 @@ function usePrs(tab: Tab) {
 
 /** The row's colour: its leading blocker's, else its state's. */
 function rowTone(pr: Pr, isOpen: boolean): Tone {
-  if (!isOpen) return pr.mergedAt ? "merged" : "neutral";
+  if (!isOpen) return prState(pr).tone;
   const lead = leadBlocker(pr.blockers);
   if (pr.myReview?.stale && (!lead || blockerTone(lead) !== "bad")) return "warn";
   return lead ? blockerTone(lead) : "good";
@@ -328,12 +328,16 @@ function PrRow({
                 </span>
               ))}
             </span>
-          ) : null}
+          ) : (
+            <span className={cn("block text-sm font-medium", TONE_TEXT[tone])}>
+              {pr.mergedAt ? "Merged" : "Closed without merging"} <Ago iso={pr.mergedAt ?? pr.closedAt ?? pr.updatedAt} />
+            </span>
+          )}
           <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
             <span className="tabular-nums">#{pr.number}</span>
             {showAuthor ? <span>by {pr.author}</span> : null}
             <LineCount additions={pr.additions} deletions={pr.deletions} />
-            <span>{pr.mergedAt ? "merged" : pr.closedAt ? "closed" : "updated"} <Ago iso={pr.mergedAt ?? pr.closedAt ?? pr.updatedAt} /></span>
+            {isOpen ? <span>updated <Ago iso={pr.updatedAt} /></span> : null}
           </span>
         </span>
         {steps ? <Track steps={steps} className="hidden w-[22rem] shrink-0 @4xl/list:grid" /> : null}
@@ -594,7 +598,7 @@ function ListView({
           value={tab}
           onChange={setTab}
           options={[
-            { id: "open", label: "Open", icon: "GitPullRequest", count: counts?.open },
+            { id: "open", label: "Open", icon: "GitPullRequest", tone: "good", count: counts?.open },
             {
               id: "review",
               label: "Review requested",
@@ -612,8 +616,8 @@ function ListView({
               countTone: lists.reviewed?.items.some((p) => p.myReview?.stale) ? "warn" : "neutral",
             },
             { id: "assigned", label: "Assigned", icon: "UserRound", count: counts?.assigned },
-            { id: "merged", label: "Merged", icon: "GitMerge", count: counts?.merged },
-            { id: "closed", label: "Closed", icon: "GitPullRequestClosed", count: counts?.closed },
+            { id: "merged", label: "Merged", icon: "GitMerge", tone: "merged", count: counts?.merged },
+            { id: "closed", label: "Closed", icon: "GitPullRequestClosed", tone: "bad", count: counts?.closed },
           ]}
         />
         <div className="ml-auto flex shrink-0 items-center gap-1">
