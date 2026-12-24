@@ -174,6 +174,7 @@ step) from the trash button beside them. Nothing is written to GitHub until you 
 | `j` `k` | Pull request | Next and previous file |
 | `n` `p` | Pull request | Next and previous unresolved comment |
 | `[` `]` | Pull request | Previous and next pull request in the list |
+| `?` | Both | Show or hide the keys for this page |
 
 The keys never fire while you type, in a dialog, or inside the diff viewer's own
 controls.

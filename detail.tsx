@@ -35,6 +35,7 @@ import {
   Avatar,
   EmptyState,
   Kbd,
+  KeyHelp,
   LineCount,
   Pill,
   Segmented,
@@ -2274,6 +2275,10 @@ function FileList({
           <Kbd>p</Kbd>
           <span className="ml-1">next and previous comment</span>
         </p>
+        <p className="flex items-center gap-1.5">
+          <Kbd>?</Kbd>
+          <span className="ml-1">all keys</span>
+        </p>
       </div>
     </div>
   );
@@ -2583,6 +2588,15 @@ export function PrDetailView({
   return (
     <JiraContext.Provider value={jiraLinker}>
     {linking && detail ? <LinkToThread pr={detail} onClose={() => setLinking(false)} /> : null}
+    <KeyHelp
+      page={page}
+      keys={[
+        [["j", "k"], "Next and previous file"],
+        [["n", "p"], "Next and previous unresolved comment"],
+        [["[", "]"], "Previous and next pull request"],
+        [["⌘", "↵"], "Send the comment you are writing"],
+      ]}
+    />
     <div ref={page} tabIndex={-1} className="space-y-6 outline-none">
       {/* The header band: the blocker is the headline. */}
       <header className="group relative space-y-3 border-b border-border pb-6 pl-6">

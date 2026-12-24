@@ -11,6 +11,7 @@ import { AlertListener, AlertsStrip, NotificationSettings, useAlertBadge } from 
 import {
   EmptyState,
   Kbd,
+  KeyHelp,
   LineCount,
   Pill,
   Segmented,
@@ -479,6 +480,15 @@ function ListView({
   // Wide tabs, Open tab: alerts and totals move to a right column beside the PRs.
   const side = tab === "open" && !!items && items.length > 0;
   return (
+    <>
+    <KeyHelp
+      page={root}
+      keys={[
+        [["j", "k"], "Next and previous pull request"],
+        [["↵"], "Open the focused one"],
+        [["/"], "Search"],
+      ]}
+    />
     <div ref={root} className="space-y-6">
       <div className="flex flex-wrap items-center gap-2">
         <Segmented
@@ -688,7 +698,9 @@ function ListView({
               <Kbd>↵</Kbd>
               <span className="mr-3">opens one,</span>
               <Kbd>/</Kbd>
-              <span>searches</span>
+              <span className="mr-3">searches,</span>
+              <Kbd>?</Kbd>
+              <span>shows all keys</span>
             </p>
           ) : null}
           {items.length < (filtering ? matches.length : source.total) ? (
@@ -704,6 +716,7 @@ function ListView({
         </div>
       </div>
     </div>
+    </>
   );
 }
 

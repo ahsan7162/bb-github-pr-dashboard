@@ -1,6 +1,6 @@
 // Presentational pieces shared by the list (app.tsx) and detail.tsx.
-import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { ReactNode, RefObject } from "react";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
 
@@ -101,6 +101,62 @@ export function Kbd({ children }: { children: ReactNode }) {
     <kbd className="inline-grid min-w-5 place-items-center rounded-[var(--prd-radius-control)] border border-border px-1 text-xs text-muted-foreground">
       {children}
     </kbd>
+  );
+}
+
+/** `?` lists the page's shortcuts. Like the other keys, it stays quiet while you type or use another control. */
+export function KeyHelp({ page, keys }: { page: RefObject<HTMLElement | null>; keys: [string[], string][] }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "?" || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+      const t = e.target instanceof HTMLElement ? e.target : null;
+      if (t && t !== document.body && !page.current?.contains(t)) return;
+      if (t?.closest("input, textarea, select, [contenteditable], diffs-container, [role=dialog], [role=alertdialog], [role=menu], [role=listbox]")) return;
+      e.preventDefault();
+      dialog.current?.showModal();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [page]);
+  const close = () => dialog.current?.close();
+  return (
+    <dialog
+      ref={dialog}
+      role="dialog"
+      aria-label="Keyboard shortcuts"
+      onMouseDown={(e) => e.target === e.currentTarget && close()}
+      onKeyDown={(e) => {
+        e.stopPropagation(); // bb has its own use for Escape
+        if (e.key === "?") close();
+      }}
+      className="m-auto w-full max-w-sm rounded-[var(--prd-radius-panel)] border border-border bg-background p-0 text-foreground shadow-xl backdrop:bg-black/50"
+    >
+      <div className="space-y-3 p-4">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-semibold">Keyboard shortcuts</h3>
+          <button
+            type="button"
+            onClick={close}
+            className="rounded-[var(--prd-radius-control)] px-2 py-1 text-xs text-muted-foreground transition-colors duration-[var(--prd-hover)] hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            Close
+          </button>
+        </div>
+        <dl className="space-y-2 text-sm">
+          {[...keys, [["?"], "Show or hide this list"] as [string[], string]].map(([names, what]) => (
+            <div key={what} className="flex items-center justify-between gap-4">
+              <dt className="text-muted-foreground">{what}</dt>
+              <dd className="flex shrink-0 gap-1">
+                {names.map((k) => (
+                  <Kbd key={k}>{k}</Kbd>
+                ))}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+    </dialog>
   );
 }
 
