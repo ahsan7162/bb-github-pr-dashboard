@@ -832,14 +832,16 @@ export function alertDetail(a: Alert): string {
 /**
  * Alerts for what changed since `prev`. A null `prev` (first poll, or a new
  * GitHub account) only records a baseline, so installing never floods you.
+ * `partial`: GitHub left some PRs out of this answer, so what is known about the missing ones is kept.
  */
 export function diffWatch(
   prev: Record<string, WatchState> | null,
   prs: Watched[],
   now: string,
   notify: { ci: boolean; comments: boolean },
+  partial = false,
 ): { alerts: Alert[]; next: Record<string, WatchState> } {
-  const next: Record<string, WatchState> = {};
+  const next: Record<string, WatchState> = partial ? { ...prev } : {};
   const alerts: Alert[] = [];
   for (const pr of prs) {
     next[pr.id] = { failing: pr.failing, lastCommentAt: pr.lastComment?.at ?? null };

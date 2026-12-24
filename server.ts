@@ -654,7 +654,8 @@ export default async function plugin(bb: BbPluginApi) {
     // Keyed by account: switching gh accounts must not look like new failures.
     const saved = await bb.storage.kv.get<{ login: string; state: Record<string, WatchState> }>("watch");
     const prev = saved?.login === data.viewer.login ? saved.state : null;
-    const { alerts, next } = diffWatch(prev, prs, new Date().toISOString(), { ci: s.notifyCi, comments: s.notifyComments });
+    const partial = prs.length < data.open.nodes.length;
+    const { alerts, next } = diffWatch(prev, prs, new Date().toISOString(), { ci: s.notifyCi, comments: s.notifyComments }, partial);
     await bb.storage.kv.set("watch", { login: data.viewer.login, state: next });
     if (prev === null) bb.log.info(`Watching ${prs.length} open PRs for ${data.viewer.login} (new baseline)`);
     if (alerts.length > 0) bb.log.info(`${alerts.length} new PR alert(s)`);

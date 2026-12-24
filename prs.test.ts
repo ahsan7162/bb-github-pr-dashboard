@@ -292,6 +292,15 @@ test("files: renames keep the old path; binary and huge patches have no diff", (
   ]);
 });
 
+test("alerts: a PR GitHub leaves out of one check is remembered; one that closed is not", () => {
+  const seen = { PR_9: { failing: ["CI › unit"], lastCommentAt: "2026-10-01T00:00:00Z" } };
+  const back = pr({ failing: ["CI › unit"], lastComment: { author: "sam", at: "2026-10-02T00:00:00Z", url: "c" } });
+  const gap = diffWatch(seen, [], T, on, true).next;
+  // The old failure stays quiet; the comment made in the gap is announced.
+  assert.deepEqual(diffWatch(gap, [back], T, on).alerts.map((a) => a.kind), ["comment"]);
+  assert.deepEqual(diffWatch(seen, [], T, on).next, {});
+});
+
 test("alerts: opening a PR clears only its own, so its next one notifies again", () => {
   const a = (id: string, number: number, seen = false): Alert => ({
     id, kind: "ci", repo: "o/r", number, url: "", headline: id, detail: "", at: id, seen,
