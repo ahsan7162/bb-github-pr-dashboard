@@ -104,7 +104,7 @@ export function Pill({ tone, icon, children }: { tone: Tone; icon?: string; chil
 
 export function blockerTone(blocker: string): Tone {
   if (/conflict|failing|changes requested|unresolved/i.test(blocker)) return "bad";
-  if (/running|awaiting/i.test(blocker)) return "warn";
+  if (/running|awaiting|^behind /i.test(blocker)) return "warn";
   return "neutral";
 }
 

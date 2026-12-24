@@ -52,6 +52,7 @@ import {
   READY_PR_MUTATION,
   MERGE_PR_MUTATION,
   REOPEN_PR_MUTATION,
+  UPDATE_BRANCH_MUTATION,
   updatePrMutation,
   REVIEW_DISCARD_MUTATION,
   reviewAddThreadMutation,
@@ -132,6 +133,8 @@ const detailSchema = z.object({
   pendingReviewId: z.string().nullable(),
   reviewDecision: z.string().nullable(),
   conflicts: z.boolean(),
+  behind: z.boolean(),
+  canUpdateBranch: z.boolean(),
   timeline: z.array(commentSchema.extend({ reviewState: z.string().nullable() })),
   commits: z.array(
     z.object({
@@ -353,6 +356,11 @@ export const rpcContract = defineRpcContract({
       .object({ prId: nodeId, headOid: z.string().regex(/^[0-9a-f]{40}$/, "Expected a commit id"), method: z.enum(["MERGE", "SQUASH", "REBASE"]) })
       .strict(),
     output: z.object({ state: z.string() }),
+  },
+  /** Merges the base branch into the PR's; refused if someone pushed since the page loaded. */
+  pr_update_branch: {
+    input: z.object({ prId: nodeId, headOid: z.string().regex(/^[0-9a-f]{40}$/, "Expected a commit id") }).strict(),
+    output: z.object({ ok: z.literal(true) }),
   },
   /** Read-only: which bb thread works on this PR's branch, else which project a new thread should start in. */
   pr_agent_target: {
@@ -879,6 +887,10 @@ export default async function plugin(bb: BbPluginApi) {
       const pr = data.mergePullRequest?.pullRequest;
       if (!pr) throw new Error("GitHub did not merge the pull request");
       return { state: pr.state };
+    },
+    pr_update_branch: async ({ prId, headOid }) => {
+      await graphql(UPDATE_BRANCH_MUTATION, { prId, headOid }, { mutation: true });
+      return { ok: true as const };
     },
     pr_agent_target: async ({ repo, number, headRefName }) => {
       const projects = await bb.sdk.projects.list();

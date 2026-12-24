@@ -1882,6 +1882,41 @@ function DraftButton({ prId, state, isDraft, onDone }: { prId: string; state: st
   );
 }
 
+/** Merge the base branch into this one, with a confirm step; shown only when GitHub would allow it. */
+function UpdateBranchButton({ detail, onDone }: { detail: PrDetail; onDone: () => void }) {
+  const rpc = useRpc<typeof rpcContract>();
+  const [busy, setBusy] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  if (detail.state !== "OPEN" || !detail.canUpdateBranch || !detail.headOid) return null;
+  const run = async () => {
+    setBusy(true);
+    try {
+      await rpc.call("pr_update_branch", { prId: detail.id, headOid: detail.headOid });
+      toast.success(`Merging ${detail.baseRefName} into the branch`);
+      onDone();
+    } catch (cause) {
+      toast.error(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(false);
+      setConfirming(false);
+    }
+  };
+  return confirming ? (
+    <>
+      <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirming(false)}>
+        Cancel
+      </Button>
+      <Button size="sm" variant="outline" disabled={busy} onClick={() => void run()}>
+        {busy ? "Updating…" : `Merge ${detail.baseRefName} into this branch`}
+      </Button>
+    </>
+  ) : (
+    <Button size="sm" variant="outline" onClick={() => setConfirming(true)}>
+      Update branch
+    </Button>
+  );
+}
+
 const MERGE_LABEL = { MERGE: "Merge", SQUASH: "Squash and merge", REBASE: "Rebase and merge" } as const;
 
 /** Merge once every required check is green (every check when none is required), with a confirm step; merges the head commit those checks ran on. */
@@ -2498,6 +2533,7 @@ export function PrDetailView({
                 }}
               />
             ) : null}
+            {detail ? <UpdateBranchButton detail={detail} onDone={loadSoon} /> : null}
             {detail ? (
               <MergeButton
                 detail={detail}

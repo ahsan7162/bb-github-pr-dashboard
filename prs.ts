@@ -241,7 +241,7 @@ export function failedRunIds(repo: string, checks: Pick<CheckDetail, "status" | 
 export function detailBlockersOf(d: PrDetail): string[] {
   const checks = decidingChecks(d.checks);
   const failingChecks = checks.filter((c) => c.status === "failing");
-  return blockersOf({
+  const blockers = blockersOf({
     // shortcut: no rollup here, so a commit with no check runs yet (rollup EXPECTED) shows no "CI running".
     ci: failingChecks.length ? "failing" : checks.some((c) => c.status === "pending") ? "pending" : "none",
     failingChecks,
@@ -253,6 +253,8 @@ export function detailBlockersOf(d: PrDetail): string[] {
     reviewDecision: d.reviewDecision,
     unresolvedThreads: d.threads.filter((t) => !t.isResolved && !t.isPending).length,
   });
+  if (d.behind && d.state === "OPEN") blockers.push(`Behind ${d.baseRefName}`);
+  return blockers;
 }
 
 /** Whether a row matches every word of a search, in its title, #number, repo, author, base branch or blockers. */
@@ -471,6 +473,10 @@ export interface PrDetail {
   pendingReviewId: string | null;
   reviewDecision: string | null;
   conflicts: boolean;
+  /** The repo wants the branch up to date with its base before it merges, and it is not. */
+  behind: boolean;
+  /** GitHub would let you merge the base branch into it now. */
+  canUpdateBranch: boolean;
   /** Description first, then comments and reviews, oldest first. */
   timeline: TimelineEntry[];
   /** Unresolved first, in GitHub's order within each group. */
@@ -507,6 +513,8 @@ export interface RawDetail {
   id?: string;
   pendingReview?: { nodes: { id: string }[] };
   changedFiles?: number;
+  mergeStateStatus?: string;
+  viewerCanUpdateBranch?: boolean;
   additions?: number;
   deletions?: number;
   baseRef?: { associatedPullRequests: { nodes: StackRef[] } } | null;
@@ -664,6 +672,8 @@ export function toDetail(raw: RawDetail, viewer = ""): PrDetail {
     deletions: raw.deletions ?? 0,
     reviewDecision: raw.reviewDecision,
     conflicts: raw.mergeable === "CONFLICTING",
+    behind: raw.mergeStateStatus === "BEHIND",
+    canUpdateBranch: raw.viewerCanUpdateBranch ?? false,
     timeline,
     // Array sort is stable, so GitHub's order survives within each group.
     threads: threads.sort((a, b) => Number(a.isResolved) - Number(b.isResolved)),
@@ -942,11 +952,11 @@ export function commentRange(rows: DiffLine[], a: number, b: number): CommentRan
 
 export type MergeMethod = "MERGE" | "SQUASH" | "REBASE";
 
-/** Open, not a draft, no conflicts, no review in the way, and at least one check with every deciding check green; GitHub enforces the rest. */
-export function canMerge(d: Pick<PrDetail, "state" | "isDraft" | "conflicts" | "checks" | "headOid" | "reviewDecision">): boolean {
+/** Open, not a draft, no conflicts, not behind its base when that matters, no review in the way, and at least one check with every deciding check green; GitHub enforces the rest. */
+export function canMerge(d: Pick<PrDetail, "state" | "isDraft" | "conflicts" | "behind" | "checks" | "headOid" | "reviewDecision">): boolean {
   // Checked here too: GitHub can let a repo admin merge past a missing review.
   if (d.reviewDecision === "REVIEW_REQUIRED" || d.reviewDecision === "CHANGES_REQUESTED") return false;
-  return d.state === "OPEN" && !d.isDraft && !d.conflicts && d.headOid !== "" &&
+  return d.state === "OPEN" && !d.isDraft && !d.conflicts && !d.behind && d.headOid !== "" &&
     d.checks.length > 0 && decidingChecks(d.checks).every((c) => c.status === "passing" || c.status === "skipped");
 }
 

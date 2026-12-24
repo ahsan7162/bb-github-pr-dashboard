@@ -82,7 +82,7 @@ export const PR_DETAIL_QUERY = `query($owner: String!, $name: String!, $number: 
   viewer { login }
   repository(owner: $owner, name: $name) { pullRequest(number: $number) {
     id number title url isDraft state createdAt body changedFiles additions deletions viewerCanUpdate
-    author { login avatarUrl(size: 64) } headRefName headRefOid baseRefName reviewDecision mergeable
+    author { login avatarUrl(size: 64) } headRefName headRefOid baseRefName reviewDecision mergeable mergeStateStatus viewerCanUpdateBranch
     repository { nameWithOwner defaultBranchRef { name } viewerDefaultMergeMethod } ${STACK}
     reviewThreads(first: 100) { nodes {
       id isResolved isOutdated viewerCanResolve viewerCanUnresolve path line originalLine startLine diffSide resolvedBy { login }
@@ -196,6 +196,11 @@ export const READY_PR_MUTATION = `mutation($prId: ID!) {
 // expectedHeadOid: GitHub refuses if someone pushed after the checks you saw.
 export const MERGE_PR_MUTATION = `mutation($prId: ID!, $headOid: GitObjectID!, $method: PullRequestMergeMethod!) {
   mergePullRequest(input: { pullRequestId: $prId, expectedHeadOid: $headOid, mergeMethod: $method }) { pullRequest { state } }
+}`;
+
+// Always a merge commit, never a rebase: that would rewrite the author's history.
+export const UPDATE_BRANCH_MUTATION = `mutation($prId: ID!, $headOid: GitObjectID!) {
+  updatePullRequestBranch(input: { pullRequestId: $prId, expectedHeadOid: $headOid, updateMethod: MERGE }) { pullRequest { state } }
 }`;
 
 export const DRAFT_PR_MUTATION = `mutation($prId: ID!) {

@@ -646,6 +646,9 @@ test("merge only when open, not a draft, conflict-free, every check green and no
   assert.equal(canMerge({ ...d, conflicts: true }), false);
   assert.equal(canMerge({ ...d, state: "CLOSED" }), false);
   assert.equal(canMerge({ ...d, reviewDecision: null }), true);
+  const behind = toDetail({ ...green, baseRefName: "main", mergeStateStatus: "BEHIND" });
+  assert.equal(canMerge(behind), false);
+  assert.ok(detailBlockersOf(behind).includes("Behind main"));
   assert.equal(canMerge({ ...d, reviewDecision: "REVIEW_REQUIRED" }), false);
   assert.equal(canMerge({ ...d, reviewDecision: "CHANGES_REQUESTED" }), false);
   assert.equal(toDetail(rawDetail).mergeMethod, "MERGE");
