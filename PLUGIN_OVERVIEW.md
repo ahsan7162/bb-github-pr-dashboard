@@ -14,7 +14,7 @@ A **My PRs** page in the bb navigation rail for every pull request (PR) you are 
 
 - The header says what blocks it, beside the same four stops; click one to open its tab.
 - **Overview**: what the PR needs from you and from others, in plain words with links, then the description and everything that happened: commits, comments and reviews, with a box for yours.
-- **Checks**, failing first, with error annotations and log links. The page stays current while checks run, and failed GitHub Actions jobs can be re-run.
+- **Checks** as a map: each workflow's jobs in the order they wait for each other, live while they run, with the ones in trouble first. Open a job to see its errors, its steps with their times, and the log of any step, opened at its first error. Failed GitHub Actions jobs can be re-run.
 - **Files**: syntax-highlighted diffs, inline or side by side, with threads under their lines. Comment on a line or a range, then Comment, Approve or Request changes. **Viewed** ticks stay in step with GitHub, and unsent comments survive a reload.
 - **Commits** with CI, marking those since your review.
 - **Comments**: unresolved first, with who each waits on. Reply, resolve, or delete your own.
@@ -41,6 +41,6 @@ Requests go to GitHub, from the bb server, only for what you open and for alert 
 ## Requirements
 
 - The [GitHub CLI](https://cli.github.com) login on the machine running bb (`gh auth login`); with several accounts, pick one on My PRs.
-- Or a token: `repo` scope (classic), or Pull requests read and write, Checks read, plus Actions write to re-run jobs and Contents write to merge or delete a branch (fine-grained), authorized for SAML SSO organizations.
+- Or a token: `repo` scope (classic), or Pull requests read and write, Checks read, Actions read for steps and logs (write to re-run jobs), Contents read for the lines between jobs (write to merge or delete a branch), fine-grained; authorized for SAML SSO organizations.
 - Notifications need the Push notifications plugin; desktop and web banners appear while a bb window is open.
 - github.com only; GitHub Enterprise Server is not supported yet.

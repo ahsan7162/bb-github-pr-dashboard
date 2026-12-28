@@ -86,8 +86,13 @@ beside the title edits it, when GitHub lets you. **Previous** and **Next** step 
   from everyone else; click a line to go there. Then the description, with a pencil to
   edit it, and its story in order: commits, comments and reviews with their line
   comments. Filter it by kind, and add your own comment at the end.
-- **Checks**: every check by pipeline and job, failing first, with the error
-  annotations from the run and a link to the logs.
+- **Checks**: a map of every check, one panel per workflow with those in trouble first. Jobs stand
+  left to right as they wait for each other, the line flows into the one that runs now, and jobs still
+  to come are outlined with what they wait for. The copies a matrix makes of a job are one box. Point at
+  a job to light up what it waited for and what waits for it.
+  Click a job for its errors, its steps with how long each took, and the log of any step, opened at its
+  first error. The first failing job is open already, at the step that failed. Other tools' checks
+  show what they reported and a link. GitHub gives the first 100 checks; the tab says how many more there are.
 - **Files**: a file list beside the diff, bb's syntax-highlighted diff viewer inline
   or side by side, and every review thread as a band under its line.
 - **Commits**: every commit, newest first, with its CI result and a link to it on
@@ -110,6 +115,8 @@ beside the title edits it, when GitHub lets you. **Previous** and **Next** step 
   changes and GitHub does not report it blocked, **Merge** an open pull request (with a confirm step), using the repo's default merge method, or another
   it allows (your last choice is kept per repo). The merge is refused if new commits landed after the checks you saw.
 
+<img alt="The Checks tab: a map of the jobs, with the failed ones in red" src="https://github.com/ahsan7162/bb-github-pr-dashboard/releases/download/v0.3.9/3-checks.webp" />
+
 <img alt="The Files tab with a review comment under its line" src="https://github.com/ahsan7162/bb-github-pr-dashboard/releases/download/v0.3.8/4-files.webp" />
 
 <img alt="The Commits tab with each commit's CI result" src="https://github.com/ahsan7162/bb-github-pr-dashboard/releases/download/v0.3.8/7-commits.webp" />
@@ -119,7 +126,7 @@ beside the title edits it, when GitHub lets you. **Previous** and **Next** step 
 ### Fix with agent
 
 Every unresolved review thread (in Comments and under its line in Files) and every
-failed job in Checks has a **Fix with agent** button. A click picks that finding (the
+failed job you open in Checks has a **Fix with agent** button. A click picks that finding (the
 button shows a tick; click again to unpick it). While anything is picked, a bar under
 every tab reads "3 to fix" with **Send to agent** and **Clear**. Picks stay while you
 switch tabs, and clear when you send them or move to another pull request.
@@ -138,9 +145,6 @@ at once.
   knows it; otherwise the project's git remote has to match the repository.
 - Otherwise bb's New thread screen opens with the prompt filled in, in the
   pull request's project (see below), so you choose where it runs.
-  
-<img alt="The Checks tab with two failed jobs picked for an agent" src="https://github.com/ahsan7162/bb-github-pr-dashboard/releases/download/v0.3.8/3-checks.webp" />
-
 
 
 ### The ⋯ menu
@@ -234,7 +238,8 @@ list does not mute its alerts.
   ```
 
   A classic token needs `repo`. A fine-grained one needs Pull requests read and
-  write, Checks read, plus Actions write to re-run failed jobs and Contents write to merge or delete a branch. Write
+  write, Checks read, Actions read for the steps and logs of a check (write to re-run failed
+  jobs), Contents read for the lines between jobs (write to merge or delete a branch). Write
   access is only used when you click.
   For organizations that enforce SAML SSO, authorize the token for them, or their
   pull requests are left out.
@@ -247,14 +252,16 @@ list does not mute its alerts.
 Requests go to GitHub only for what you open, all from the bb server: one GraphQL
 request for the tab you open (with every tab's count) and one per 10 open pull requests
 on it, one for a pull request (again every 30 seconds while its checks run), two when
-you open its Files tab, the Merged or Closed history only when you
+you open its Files tab, one for the workflow files behind its checks when you open its Checks tab, one for the
+steps of each GitHub Actions job shown there (the first failing one opens by itself; a running one is read again
+with the page) and two for the first log read in a job, the Merged or Closed history only when you
 search or filter it, and one per alert check. **Send to agent** asks bb, not GitHub, which thread is on the
 branch (bb's GitHub PR Status may check with GitHub). Alerts and their state stay in this
 plugin's storage on your bb server. Desktop notifications hand each alert's headline
 (repository, number, who) and pull request title to bb's Push notifications plugin,
 which forwards them to registered phones through its push relay (Expo by default);
-turn `showDesktop` off to keep them on the server. The page loads 151 KB of script and 186 KB of CSS
-(46 KB and 13 KB gzipped); an install takes about 11 MB on disk.
+turn `showDesktop` off to keep them on the server. The page loads 169 KB of script and 204 KB of CSS
+(52 KB and 14 KB gzipped); an install takes about 11 MB on disk.
 
 ## Develop
 
@@ -271,7 +278,7 @@ bb plugin rpc call bb-github-pr-dashboard pr_detail --input-file in.json
 
 - `bb prs list [tab]` and `bb prs show owner/repo#12` print the same data as JSON for agents. Read-only, with your
   GitHub login: any bb agent thread can run them.
-- `server.ts`: `accounts` and `account_select` (which gh login to use), the `prs_list`, `prs_history`, `pr_detail` and `pr_files` RPCs; the
+- `server.ts`: `accounts` and `account_select` (which gh login to use), the `prs_list`, `prs_history`, `pr_detail` and `pr_files` RPCs; `pr_workflows` (which job waits for which, read from the workflow files), `pr_check_job` (a job's steps) and `pr_check_log` (one step's lines, the last 1,000); the
   writes `pr_reply`, `pr_comment`, `pr_line_comment`, `pr_submit_review`,
   `pr_discard_review`, `pr_delete_comment`, `pr_edit` (title and description) and `pr_set_state` (close,
   reopen, ready, draft), each sent only on an explicit click;
@@ -280,7 +287,7 @@ bb plugin rpc call bb-github-pr-dashboard pr_detail --input-file in.json
   push-notifications' `notifications.send`; and the `alerts_*` RPCs. Gets a token
   from the `token` setting, else from `gh auth token`.
 - `queries.ts`: the GraphQL text (server only). `prs.ts`: the pure mapping to rows,
-  blockers, checks, threads and the timeline. `prs.test.ts`: its tests and the alert
+  blockers, checks, their map, steps and logs, threads and the timeline. `prs.test.ts`: its tests and the alert
   diff's.
 - `app.tsx`: the list page (`app.slots.navPanel`); `prs/<owner>/<repo>/<number>`
   opens a pull request (`detail.tsx`). `parts.tsx` holds shared pieces, `alerts.tsx`
