@@ -146,7 +146,7 @@ reduced motion too (`motion-safe:`).
 | Segmented | muted label; the icons of Open, Merged and Closed keep their state's colour | foreground, icon tilts | ring-2 ring | selected: the highlight slides to it | n/a |
 | Spine | 3px, state colour | n/a | n/a | 5px for 220ms after a jump | n/a |
 | Move (Overview) | who has to do what, in plain words: an icon in its colour, or the person's picture | with a target: tint, arrow slides | inset ring-2 | opens the check, comment, files or PR | without a target it is text |
-| Story step (Overview) | picture with a badge for its kind, then a bubble; a review's bubble has its verdict's tint | line comments: tint | inset ring-2 | an open line comment opens in Comments | n/a |
+| Story step (Overview) | picture with a badge for its kind, then a bubble as wide as its text (full width with a table: bb sizes a table from its box, and the two would flicker); a review's bubble has its verdict's tint | line comments: tint | inset ring-2 | an open line comment opens in Comments | n/a |
 | `Fold` | text over 420px (description) or 260px (comments) fades out | n/a | tabbing into it opens it | Show more, Show less; the height is not animated | n/a |
 | Comment thread (Comments tab) | card with a tint of its state | n/a | n/a | outlined for 220ms after a jump | n/a |
 | Pill | tone fill + tone text | not interactive | not interactive | not interactive | not interactive |

@@ -1892,6 +1892,9 @@ function StoryNode({ step }: { step: StoryStep }) {
   );
 }
 
+/** A bubble is as wide as its text. Not with a table: bb sizes a table from the box around it, so the two would resize each other on every frame. */
+const HUG = "w-fit has-[table]:w-full";
+
 function StoryStepBody({ step, prUrl, onGo, onDeleted }: { step: StoryStep; prUrl: string; onGo: (go: NonNullable<Move["go"]>) => void; onDeleted: () => void }) {
   const who = (verb: ReactNode, href?: string) => (
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
@@ -1915,7 +1918,7 @@ function StoryStepBody({ step, prUrl, onGo, onDeleted }: { step: StoryStep; prUr
       <>
         {who(plain("commented"), step.entry.url)}
         {step.entry.body.trim() ? (
-          <div className="w-fit max-w-full rounded-[var(--prd-radius-panel)] rounded-tl-sm bg-muted/50 px-4 py-3">
+          <div className={cn("max-w-full rounded-[var(--prd-radius-panel)] rounded-tl-sm bg-muted/50 px-4 py-3", HUG)}>
             <Fold max={260}>
               <Body content={step.entry.body} />
             </Fold>
@@ -1962,7 +1965,7 @@ function StoryStepBody({ step, prUrl, onGo, onDeleted }: { step: StoryStep; prUr
         entry?.url ?? threads[0]?.comments[0]?.url,
       )}
       {body || threads.length > 0 ? (
-        <div className="relative isolate w-fit min-w-[min(100%,20rem)] max-w-full space-y-3 rounded-[var(--prd-radius-panel)] rounded-tl-sm px-4 py-3 ring-1 ring-inset ring-border">
+        <div className={cn("relative isolate min-w-[min(100%,20rem)] max-w-full space-y-3 rounded-[var(--prd-radius-panel)] rounded-tl-sm px-4 py-3 ring-1 ring-inset ring-border", HUG)}>
           <Tint tone={review.tone} />
           {body ? (
             <Fold max={260}>
