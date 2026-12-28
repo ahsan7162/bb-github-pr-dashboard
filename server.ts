@@ -481,6 +481,7 @@ const prStatusSchema = z.record(
 /** Resolves after `ms`, or at once when the service is told to stop. */
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
+    if (signal.aborted) return resolve(); // told to stop during the check before it: no event comes any more
     const timer = setTimeout(resolve, ms);
     signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
   });
