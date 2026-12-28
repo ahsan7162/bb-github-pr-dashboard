@@ -45,6 +45,15 @@
 @keyframes prd-fill {
   from { transform: scaleX(0.02); }
 }
+/* A line between two jobs is drawn from the one that ran first. */
+@keyframes prd-draw {
+  from { clip-path: inset(-8px 100% -8px 0); }
+  to { clip-path: inset(-8px 0 -8px 0); }
+}
+/* Into a job that runs now: one dash and gap further each turn, so the loop has no seam. */
+@keyframes prd-flow {
+  to { stroke-dashoffset: -12; }
+}
 /* Merged: sparks fly off the ring. */
 @keyframes prd-spark {
   from { transform: rotate(var(--turn)) translateY(-30px) scale(1.4); opacity: 1; }

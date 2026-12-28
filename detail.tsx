@@ -2,18 +2,22 @@
 // review submission), review threads (with replies), the conversation (with a
 // comment box), and closing or reopening the PR.
 import { Component, createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { toast } from "sonner";
 import { Markdown, UrlLink, experimental_useCodeTheme, useBbNavigate, useRpc, useSdk } from "@get-bb/plugin-sdk/app";
 import { PatchDiff, type DiffLineAnnotation, type SelectedLineRange } from "@pierre/diffs/react";
 import type { rpcContract } from "./server";
 import {
   canMerge,
+  checkMap,
   canSubmitReview,
   findingsPrompt,
   fixPrompt,
   fixSubjects,
   subjectKey,
+  jobIdOf,
+  took,
   jiraHref,
   jiraPrefixes,
   jiraSite,
@@ -27,8 +31,11 @@ import {
   reviewEvents,
   toViewerSide,
   threadStatus,
+  type CheckLane,
   type CommentRange,
   type FixSubject,
+  type MapNode,
+  type WorkflowJob,
   blockerTone,
   detailSteps,
   commitsSinceReview,
@@ -41,15 +48,19 @@ import {
   type Move,
   type StoryStep,
   type ReviewEvent,
-  type CheckDetail, type Comment, type Pr, type PrCommit, type PrDetail, type Reviewer, type PrFile, type Thread } from "./prs";
+  type Annotation, type CheckDetail, type Comment, type Job, type JobStep, type LogLine, type Pr, type PrCommit, type PrDetail, type Reviewer, type PrFile, type Thread } from "./prs";
 import {
   Avatar,
   EmptyState,
+  Glow,
   Kbd,
   KeyHelp,
   INK,
   LineBar,
   LineCount,
+  GLIDE,
+  LinesLoading,
+  SHIMMER,
   Orb,
   Pill,
   RISE,
@@ -59,6 +70,7 @@ import {
   Spine,
   TONE_TEXT,
   Ago,
+  followPointer,
   motionMs,
   prState,
   reducedMotion,
@@ -414,15 +426,6 @@ function BatchBar({ pr, keys, onClear }: { pr: PrDetail; keys: string[]; onClear
 
 // ---- Checks ----
 
-function checkName(c: CheckDetail) {
-  return (
-    <span className="min-w-0">
-      <span className="block truncate font-medium">{c.name}</span>
-      {c.workflow ? <span className="block truncate text-xs text-muted-foreground">{c.workflow}</span> : null}
-    </span>
-  );
-}
-
 function CheckBar({ checks }: { checks: CheckDetail[] }) {
   const order: CheckDetail["status"][] = ["failing", "pending", "passing", "skipped"];
   const counts = order.map((s) => [s, checks.filter((c) => c.status === s).length] as const);
@@ -443,80 +446,9 @@ function CheckBar({ checks }: { checks: CheckDetail[] }) {
   );
 }
 
-/** `live`: the page reloads itself while this runs, so a turning ring is true. */
 /** A card's state, as colour that fades out from its top edge. */
 function Tint({ tone }: { tone: Tone }) {
   return <span className={cn("pointer-events-none absolute inset-0 -z-10 m-0 rounded-[inherit] bg-[linear-gradient(to_bottom,color-mix(in_oklab,currentColor_12%,transparent),transparent_7rem)]", TONE_TEXT[tone])} aria-hidden />;
-}
-
-function AttentionCheck({ check, live }: { check: CheckDetail; live: boolean }) {
-  const failing = check.status === "failing";
-  return (
-    <div className="relative isolate space-y-3 rounded-[var(--prd-radius-panel)] p-4 ring-1 ring-inset ring-border">
-      <Tint tone={failing ? "bad" : "warn"} />
-      <div className="relative flex items-start gap-2.5">
-        {live && !failing ? (
-          <span className="mt-0.5 size-4 shrink-0 rounded-full border-2 border-warning/30 border-t-warning motion-safe:animate-spin" aria-hidden />
-        ) : (
-          <Icon
-            name={STATUS[check.status].icon}
-            className={cn("mt-0.5 size-4 shrink-0", TONE_TEXT[STATUS[check.status].tone])}
-            aria-hidden
-          />
-        )}
-        <div className="min-w-0 flex-1 text-sm">{checkName(check)}</div>
-        {check.isRequired ? <Pill tone="neutral">Required</Pill> : null}
-        <Pill tone={failing ? "bad" : "warn"}>
-          {failing ? (CONCLUSION[check.conclusion ?? ""] ?? "Failed") : "Running"}
-        </Pill>
-      </div>
-      {check.title ? <p className="text-sm text-muted-foreground">{check.title}</p> : null}
-      {check.annotations.length > 0 ? (
-        <ul className="space-y-2 rounded-[var(--prd-radius-control)] bg-muted/50 p-3 text-xs">
-          {check.annotations.map((a, i) => (
-            <li key={i} className="flex gap-2">
-              <Icon
-                name={a.level === "WARNING" ? "AlertTriangle" : "CircleX"}
-                className={cn("mt-0.5 size-3 shrink-0", a.level === "WARNING" ? "text-warning-text" : "text-destructive")}
-                aria-hidden
-              />
-              <span className="min-w-0 break-words">
-                <span className="font-mono text-muted-foreground">
-                  {a.path}
-                  {a.line ? `:${a.line}` : ""}
-                </span>{" "}
-                {a.message}
-              </span>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      {check.summary ? (
-        <details className="group">
-          <summary className="cursor-pointer select-none text-xs text-muted-foreground hover:text-foreground">
-            Show summary
-          </summary>
-          <div className="mt-2">
-            <Body content={check.summary} />
-          </div>
-        </details>
-      ) : null}
-      {failing || check.url ? (
-      <div className="flex flex-wrap items-center gap-2">
-        {failing ? <FixWithAgent subject={{ kind: "check", check }} /> : null}
-        {check.url ? (
-          <UrlLink
-            href={check.url}
-            className="inline-flex items-center gap-1 rounded-[var(--prd-radius-control)] border border-border px-2 py-1 text-xs font-medium transition-colors duration-[var(--prd-hover)] ease-[var(--prd-ease-out)] hover:bg-accent"
-          >
-            View logs
-            <Icon name="ExternalLink" className="size-3" aria-hidden />
-          </UrlLink>
-        ) : null}
-      </div>
-      ) : null}
-    </div>
-  );
 }
 
 /** Runs one button's request and keeps its failure for ActionError, so it stays by the button until the next try. */
@@ -571,40 +503,544 @@ function RerunButton({ repo, checks, onDone }: { repo: string; checks: CheckDeta
   );
 }
 
-function ChecksTab({ repo, checks, live, onRerun }: { repo: string; checks: CheckDetail[]; live: boolean; onRerun: () => void }) {
+// Jobs that will not change any more, by id, so opening one again shows it at once.
+const finishedJobs = new Map<string, Job>();
+
+/** `live`: the page reloads itself while this runs, so a turning ring is true. */
+function StatusIcon({ status, live = true, className }: { status: JobStep["status"]; live?: boolean; className: string }) {
+  if (status === "waiting") return <span className={cn("shrink-0 scale-75 rounded-full border-2 border-muted-foreground/40", className)} role="img" aria-label="Not started" />;
+  if (status === "pending" && live) return <span className={cn("shrink-0 rounded-full border-2 border-warning/30 border-t-warning motion-safe:animate-spin", className)} role="img" aria-label="Running" />;
+  return <Icon name={STATUS[status].icon} className={cn("shrink-0", TONE_TEXT[STATUS[status].tone], className)} aria-label={status === "pending" ? "running" : status === "passing" ? "passed" : status} />;
+}
+
+function Annotations({ items }: { items: Annotation[] }) {
+  return (
+    <ul className="space-y-2 rounded-[var(--prd-radius-control)] bg-muted/50 p-3 text-xs">
+      {items.map((a, i) => (
+        <li key={i} className="flex gap-2">
+          <Icon
+            name={a.level === "WARNING" ? "AlertTriangle" : a.level === "NOTICE" ? "MessageSquare" : "CircleX"}
+            className={cn("mt-0.5 size-3 shrink-0", a.level === "WARNING" ? "text-warning-text" : a.level === "NOTICE" ? "text-muted-foreground" : "text-destructive")}
+            aria-hidden
+          />
+          <span className="min-w-0 break-words">
+            <span className="font-mono text-muted-foreground">
+              {a.path}
+              {a.line ? `:${a.line}` : ""}
+            </span>{" "}
+            {a.message}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+const LOG_LINE: Record<LogLine["kind"], string> = {
+  text: "",
+  head: "font-semibold text-foreground",
+  command: "text-foreground",
+  warning: "bg-warning/10 text-warning-text",
+  error: "bg-destructive/15 text-foreground",
+};
+
+/** What one step printed. It opens at the first error, with the lines that led to it in view. */
+function StepLog({ repo, jobId, step, href }: { repo: string; jobId: string; step: JobStep; href: string }) {
+  const rpc = useRpc<typeof rpcContract>();
+  const [log, setLog] = useState<{ lines: LogLine[]; cut: number } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const arrive = useArrive<HTMLDivElement>(log !== null, "--prd-expand");
+  useEffect(() => {
+    let left = false;
+    rpc.call("pr_check_log", { repo, jobId, step: step.number }).then(
+      (r) => left || setLog(r),
+      (cause: unknown) => left || setError(cause instanceof Error ? cause.message : String(cause)),
+    );
+    return () => void (left = true);
+  }, [rpc, repo, jobId, step.number]);
+  useLayoutEffect(() => {
+    const el = panel.current;
+    if (!el || step.status !== "failing") return;
+    const first = el.querySelector<HTMLElement>("[data-error]");
+    el.scrollTop = first ? first.offsetTop - el.clientHeight * 0.7 : el.scrollHeight;
+  }, [log, step.status]);
+  return (
+    <div ref={arrive} className="space-y-2 pb-3 pl-9 pt-1">
+      {error ? (
+        <ActionError text={`Couldn't load this step's log: ${error}`} />
+      ) : log === null ? (
+        <LinesLoading label="Loading the log" />
+      ) : log.lines.length === 0 ? (
+        <p className="text-xs text-muted-foreground">This step printed nothing.</p>
+      ) : (
+        <div
+          ref={panel}
+          role="region"
+          aria-label={`Log of ${step.name}`}
+          tabIndex={0}
+          className="relative max-h-96 overflow-auto rounded-[var(--prd-radius-control)] bg-muted/50 py-2 font-mono text-xs leading-5 text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        >
+          {log.cut > 0 ? <p className="px-3 pb-2 font-sans">The first {log.cut.toLocaleString()} lines are only on GitHub.</p> : null}
+          {log.lines.map((l, i) => (
+            <div key={i} data-error={l.kind === "error" ? "" : undefined} className={cn("min-h-5 whitespace-pre-wrap break-words px-3", LOG_LINE[l.kind])}>
+              {l.text}
+            </div>
+          ))}
+        </div>
+      )}
+      <UrlLink href={href} className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground hover:underline">
+        This step on GitHub
+        <Icon name="ExternalLink" className="size-3" aria-hidden />
+      </UrlLink>
+    </div>
+  );
+}
+
+/** A job's steps, each with its place in the job's time. A step that ran opens to its log; a failed one is open already. */
+function Steps({ repo, jobId, check }: { repo: string; jobId: string; check: CheckDetail }) {
+  const rpc = useRpc<typeof rpcContract>();
+  const [job, setJob] = useState<Job | null>(finishedJobs.get(jobId) ?? null);
+  const [error, setError] = useState<string | null>(null);
+  // Undefined until you pick one, null when you closed it.
+  const [picked, setPicked] = useState<number | null>();
+  // `check` is new after each reload of the page, which is when a running job's steps are read again.
+  useEffect(() => {
+    if (finishedJobs.has(jobId)) return;
+    let left = false;
+    rpc.call("pr_check_job", { repo, jobId }).then(
+      (r) => {
+        if (r.done) finishedJobs.set(jobId, r);
+        if (left) return;
+        setJob(r);
+        setError(null);
+      },
+      (cause: unknown) => left || setError(cause instanceof Error ? cause.message : String(cause)),
+    );
+    return () => void (left = true);
+  }, [rpc, repo, jobId, check]);
+  if (!job) return error ? <ActionError text={`Couldn't load the steps: ${error}`} /> : <LinesLoading label="Loading the steps" />;
+  if (job.steps.length === 0) return <p className="text-sm text-muted-foreground">{job.done ? "This job ended before its first step." : "Waiting for a machine to run on."}</p>;
+  const shown = picked === undefined && job.done ? job.steps.find((s) => s.status === "failing")?.number : picked;
+  // Where each step that ran sits in the job's time.
+  const now = new Date().toISOString();
+  const spans = new Map(job.steps.flatMap((s) => (s.startedAt && s.status !== "skipped" ? [[s.number, { from: s.startedAt, to: s.completedAt ?? now }] as const] : [])));
+  const begin = Math.min(...[...spans.values()].map((t) => Date.parse(t.from)));
+  const length = Math.max(1_000, ...[...spans.values()].map((t) => Date.parse(t.to) - begin));
+  return (
+    <section aria-label="Steps">
+      <h4 className="flex items-center gap-2 pb-1 text-sm font-semibold">
+        Steps
+        {job.attempt > 1 ? <span className="text-xs font-normal text-muted-foreground">Attempt {job.attempt}</span> : null}
+        {job.done ? null : <span className="text-xs font-normal text-muted-foreground">Logs arrive when the job ends</span>}
+      </h4>
+      <ol className="-mx-2">
+        {job.steps.map((s, i) => {
+          const span = spans.get(s.number);
+          const ran = job.done && span !== undefined;
+          const Tag = ran ? "button" : "div";
+          const open = ran && shown === s.number;
+          return (
+            <li key={s.number} className="relative">
+              {i < job.steps.length - 1 ? <span className={cn("absolute -bottom-1.5 left-[15px] top-7 w-0.5 rounded-full", s.status === "passing" ? "bg-success/40" : "bg-foreground/10")} aria-hidden /> : null}
+              <Tag
+                {...(ran ? { type: "button" as const, "aria-expanded": open, onClick: () => setPicked(open ? null : s.number) } : null)}
+                className={cn(
+                  "group/step flex w-full items-center gap-3 rounded-[var(--prd-radius-control)] px-2 py-2 text-left text-sm outline-none",
+                  ran && "transition-colors duration-[var(--prd-hover)] hover:bg-foreground/5 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                )}
+              >
+                <StatusIcon status={s.status} className="size-4" />
+                <span className={cn("min-w-0 flex-1", open ? "break-words font-medium" : "truncate", (s.status === "skipped" || s.status === "waiting") && "text-muted-foreground")}>{s.name}</span>
+                {span ? (
+                  <>
+                    <span className="relative hidden h-1.5 w-40 shrink-0 overflow-hidden rounded-full bg-foreground/5 @2xl:block @5xl:w-72" aria-hidden>
+                      <span
+                        style={{ left: `${Math.min(98, ((Date.parse(span.from) - begin) / length) * 100)}%`, width: `max(4px, ${((Date.parse(span.to) - Date.parse(span.from)) / length) * 100}%)`, ...stagger(i) }}
+                        className={cn("absolute inset-y-0 origin-left rounded-full animate-[prd-fill_480ms_cubic-bezier(0.22,1,0.36,1)_var(--stagger)_backwards] motion-reduce:animate-none", STATUS[s.status === "waiting" ? "skipped" : s.status].bar)}
+                      />
+                    </span>
+                    <span className="w-14 shrink-0 text-right text-xs tabular-nums text-muted-foreground">{took(span.from, span.to)}</span>
+                  </>
+                ) : null}
+                {ran ? <Turn open={open} className="opacity-50 group-hover/step:opacity-100" /> : <span className="w-3.5 shrink-0" />}
+              </Tag>
+              {open ? <StepLog repo={repo} jobId={jobId} step={s} href={`${check.url}#step:${s.number}:1`} /> : null}
+            </li>
+          );
+        })}
+      </ol>
+    </section>
+  );
+}
+
+/** The arrow of a row that opens. */
+function Turn({ open, className }: { open: boolean; className?: string }) {
+  return (
+    <Icon
+      name="ChevronDown"
+      className={cn("size-3.5 shrink-0 text-muted-foreground transition-[rotate,opacity] duration-[var(--prd-expand)] ease-[var(--prd-spring)]", open && "rotate-180", className)}
+      aria-hidden
+    />
+  );
+}
+
+const checkKey = (check: CheckDetail) => subjectKey({ kind: "check", check });
+
+/** "deploy (eu, prod)" as a name and its matrix values, which GitHub cuts when long. */
+const nameParts = (name: string) => {
+  const [, job, values] = name.match(/^([^(]+?) \((.+?)\)?$/s) ?? [];
+  return { job: job ?? name, values: values ?? null };
+};
+
+/** How long the slowest of these took, or has taken so far. From first to last would count the wait before a re-run. */
+const slowest = (checks: readonly CheckDetail[]) => {
+  const now = new Date().toISOString();
+  const ms = (c: CheckDetail) => (c.startedAt && c.conclusion !== "SKIPPED" ? Date.parse(c.completedAt ?? now) - Date.parse(c.startedAt) : -1);
+  const c = [...checks].sort((a, b) => ms(b) - ms(a))[0];
+  return c && ms(c) >= 0 ? took(c.startedAt, c.completedAt ?? now) : null;
+};
+
+/** What one check has to say: its errors, what its tool reported, its steps, and where to go. */
+function CheckPanel({ repo, node, check, onPick }: { repo: string; node: MapNode; check: CheckDetail; onPick: (key: string) => void }) {
+  const { status, url } = check;
+  const failing = status === "failing";
+  const tone = STATUS[status].tone;
+  const jobId = jobIdOf(repo, url);
+  const skipped = check.conclusion === "SKIPPED";
+  const body = useArrive<HTMLDivElement>(checkKey(check), "--prd-expand");
+  const host = url && URL.canParse(url) ? new URL(url).hostname : null;
+  return (
+    <div ref={body} role="group" aria-label={check.name} className="relative isolate flex flex-col gap-4 rounded-[var(--prd-radius-panel)] bg-background p-4 ring-1 ring-inset ring-border">
+      <Tint tone={tone} />
+      {node.checks.length > 1 ? (
+        <div className="-m-1 flex max-h-40 flex-wrap gap-1.5 overflow-y-auto p-1" role="group" aria-label={`Copies of ${node.name}`}>
+          {node.checks.map((c) => (
+            <button
+              key={checkKey(c)}
+              type="button"
+              aria-pressed={c === check}
+              title={c.name}
+              onClick={() => onPick(checkKey(c))}
+              className={cn(
+                "inline-flex max-w-60 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs outline-none ring-1 ring-inset transition-colors duration-[var(--prd-hover)] focus-visible:ring-2 focus-visible:ring-ring",
+                c === check ? "bg-foreground/10 font-medium ring-foreground/30" : "text-muted-foreground ring-border hover:bg-foreground/5 hover:text-foreground",
+              )}
+            >
+              <StatusIcon status={c.status} className="size-3.5" />
+              <span className="truncate">{nameParts(c.name).values ?? c.name}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+      <div className="space-y-1">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <h4 className="min-w-0 break-words text-sm font-semibold">{check.name}</h4>
+          {check.isRequired ? <Pill tone="neutral">Required</Pill> : null}
+          {failing ? <Pill tone="bad">{CONCLUSION[check.conclusion ?? ""] ?? "Failed"}</Pill> : status === "pending" ? <Pill tone="warn">Running</Pill> : null}
+        </div>
+        {check.startedAt || check.completedAt ? (
+          <p className="text-xs text-muted-foreground">
+            {skipped ? "Skipped, so nothing ran. " : null}
+            {check.startedAt ? "Started" : "Reported"} <Ago iso={(check.startedAt ?? check.completedAt)!} />
+            {!skipped && check.startedAt && check.completedAt ? `, took ${took(check.startedAt, check.completedAt)}` : null}
+          </p>
+        ) : null}
+      </div>
+      {check.title ? <p className="break-words text-sm text-muted-foreground">{check.title}</p> : null}
+      {check.annotations.length > 0 ? <Annotations items={check.annotations} /> : null}
+      {check.summary ? (
+        <Fold max={260}>
+          <Body content={check.summary} />
+        </Fold>
+      ) : null}
+      {jobId && !skipped ? <Steps key={jobId} repo={repo} jobId={jobId} check={check} /> : null}
+      {!jobId ? <p className="text-xs text-muted-foreground">This check runs outside GitHub Actions, so GitHub has no steps for it.</p> : null}
+      {failing || url ? (
+        <div className="flex flex-wrap items-center gap-2">
+          {failing ? <FixWithAgent subject={{ kind: "check", check }} /> : null}
+          {url ? (
+            <UrlLink
+              href={url}
+              className="inline-flex items-center gap-1 rounded-[var(--prd-radius-control)] border border-border px-2 py-1 text-xs font-medium transition-colors duration-[var(--prd-hover)] ease-[var(--prd-ease-out)] hover:bg-accent"
+            >
+              Open on {host && host !== "github.com" ? host : "GitHub"}
+              <Icon name="ExternalLink" className="size-3" aria-hidden />
+            </UrlLink>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+// The map's grid, in px. Every node has the same height, so the lines are worked out, never measured.
+const NODE_H = 64;
+const GAP_X = 44;
+const GAP_Y = 14;
+const nodeLeft = (col: number) => `calc(${col} * (var(--node) + ${GAP_X}px))`;
+const nodeTop = (row: number) => row * (NODE_H + GAP_Y);
+
+/** A job on the map. */
+function JobNode({ node, sub, after, open, live, dim, ports = "", style, onPick, onHot }: {
+  node: MapNode;
+  sub: string | null;
+  /** The jobs it waited for. */
+  after: string;
+  open: boolean;
+  live: boolean;
+  dim?: boolean;
+  /** The sides a line meets it on. */
+  ports?: string;
+  style?: CSSProperties;
+  onPick: () => void;
+  onHot?: (key: string | null) => void;
+}) {
+  const waiting = node.status === "waiting";
+  const tone = waiting ? "neutral" : STATUS[node.status as CheckDetail["status"]].tone;
+  const loud = node.status === "failing" || node.status === "pending";
+  const time = slowest(node.checks);
+  const required = node.checks.some((c) => c.isRequired);
+  const Tag = waiting ? "div" : "button";
+  return (
+    <Tag
+      {...(waiting ? null : { type: "button" as const, "aria-expanded": open, onClick: onPick, onPointerMove: followPointer })}
+      data-node={node.key}
+      title={`${node.name}${after ? `\nAfter ${after}` : ""}`}
+      onPointerEnter={() => onHot?.(node.key)}
+      onPointerLeave={() => onHot?.(null)}
+      onFocus={() => onHot?.(node.key)}
+      onBlur={() => onHot?.(null)}
+      style={{ height: NODE_H, ...style }}
+      className={cn(
+        "group @container/node flex min-w-0 items-center gap-3 rounded-[var(--prd-radius-panel)] px-3 text-left outline-none transition-[opacity,scale] duration-[var(--prd-expand)] ease-[var(--prd-ease-out)] focus-visible:ring-2 focus-visible:ring-ring",
+        waiting ? "border border-dashed border-border" : "isolate bg-background hover:scale-[1.02] active:scale-[0.99] motion-reduce:scale-100",
+        dim && "opacity-35",
+        RISE,
+      )}
+    >
+      {waiting ? null : (
+        <>
+          <span className={cn("absolute inset-0 -z-10 rounded-[inherit] bg-current", loud || open ? "opacity-[0.12]" : "opacity-[0.06]", TONE_TEXT[tone])} aria-hidden />
+          <span className={cn("absolute inset-0 rounded-[inherit] ring-inset", open ? "ring-2 ring-current" : loud ? "ring-1 ring-current/40" : "ring-1 ring-border", TONE_TEXT[tone])} aria-hidden />
+          <Glow tone={tone} />
+        </>
+      )}
+      {["left", "right"].map((side) => (ports.includes(side) ? <span key={side} className={cn("absolute top-1/2 size-2 -translate-y-1/2 rounded-full bg-background ring-2 ring-current", side === "left" ? "-left-1" : "-right-1", TONE_TEXT[tone], waiting && "opacity-50")} aria-hidden /> : null))}
+      <StatusIcon status={node.status} live={live} className="size-5 transition-transform duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] group-hover:scale-115 motion-reduce:transition-none" />
+      <span className="relative min-w-0 flex-1">
+        <span className="flex items-baseline gap-2">
+          <span className={cn("min-w-0 flex-1 truncate text-sm font-medium", waiting && "text-muted-foreground")}>{node.checks.length === 1 && node.checks[0]!.file ? nameParts(node.name).job : node.name}</span>
+          {time ? <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{time}</span> : null}
+        </span>
+        {sub || required ? (
+          <span className="flex items-baseline gap-2 text-xs text-muted-foreground">
+            <span className={cn("min-w-0 flex-1 truncate", node.status === "failing" && "text-destructive")}>{sub}</span>
+            {required ? <span className="sr-only shrink-0 @3xs/node:not-sr-only">Required</span> : null}
+          </span>
+        ) : null}
+      </span>
+    </Tag>
+  );
+}
+
+/** One workflow: its jobs from left to right as they waited for each other, and under them what the picked one has to say. */
+function Lane({ repo, lane, live, picked, onPick, place }: { repo: string; lane: CheckLane; live: boolean; picked: string | null; onPick: (key: string | null) => void; place: number }) {
+  const [hot, setHot] = useState<string | null>(null);
+  const self = useRef<HTMLElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const nodes = [...lane.linked, ...lane.loose];
+  const byKey = new Map(nodes.map((n) => [n.key, n]));
+  const open = nodes.find((n) => n.checks.some((c) => checkKey(c) === picked));
+  const check = open?.checks.find((c) => checkKey(c) === picked);
+  // What the job under the pointer waited for, and what waits for it.
+  const path = new Set(hot && lane.linked.some((n) => n.key === hot) ? [hot] : []);
+  const back = (key: string): void => byKey.get(key)?.needs.forEach((k) => path.has(k) || (path.add(k), back(k)));
+  const on = (key: string): void => lane.linked.forEach((n) => n.needs.includes(key) && !path.has(n.key) && (path.add(n.key), on(n.key)));
+  if (path.size > 0) (back(hot!), on(hot!));
+  const dim = (...keys: string[]) => path.size > 0 && keys.some((k) => !path.has(k));
+  const trouble = nodes.some((n) => n.status === "failing") ? "bad" : nodes.some((n) => n.status === "pending") ? "warn" : null;
+
+  const afterOf = (n: MapNode) => n.needs.map((k) => byKey.get(k)!.name).join(", ");
+  const subOf = (n: MapNode) => {
+    if (n.status === "waiting") return n.needs.length > 0 ? `Waits for ${afterOf(n)}` : "Not started";
+    const [first] = n.checks as [CheckDetail];
+    const count = n.checks.filter((c) => c.status === n.status).length;
+    if (n.checks.length > 1) return `${count} of ${n.checks.length} ${n.status === "pending" ? "running" : n.status === "passing" ? "passed" : n.status}`;
+    if (n.status === "failing") return first.annotations.find((a) => a.level === "FAILURE")?.message ?? first.title ?? CONCLUSION[first.conclusion ?? ""] ?? "Failed";
+    return (lane.title ? null : first.workflow) ?? (first.file ? nameParts(first.name).values : null) ?? first.title;
+  };
+  const draw = (n: MapNode, style: CSSProperties, ports?: string) => (
+    <JobNode
+      key={n.key}
+      node={n}
+      sub={subOf(n)}
+      after={afterOf(n)}
+      open={n === open}
+      live={live}
+      dim={dim(n.key)}
+      ports={ports}
+      style={style}
+      onPick={() => {
+        // A tall one closing further up would pull this job from under the pointer. The scroll is read
+        // before, as the browser cuts it short when the page gets shorter.
+        const lanes = self.current!.parentElement!;
+        let page: HTMLElement | null = lanes;
+        while (page && !(page.scrollHeight > page.clientHeight && /auto|scroll/.test(getComputedStyle(page).overflowY))) page = page.parentElement;
+        const top = self.current!.offsetTop;
+        const scrolled = page?.scrollTop ?? 0;
+        flushSync(() => onPick(n === open ? null : checkKey(n.checks[0]!)));
+        const moved = self.current!.offsetTop - top;
+        if (page && moved !== 0) {
+          for (const a of lanes.getAnimations({ subtree: true })) if (a.id === GLIDE) a.cancel();
+          page.scrollTo({ top: scrolled + moved, behavior: "instant" });
+        }
+        // In a tall map what it says opens far below: bring it up, once it is there.
+        requestAnimationFrame(() => {
+          if (panel.current && panel.current.getBoundingClientRect().top > window.innerHeight * 0.75) panel.current.scrollIntoView({ block: "center", behavior: reducedMotion() ? "auto" : "smooth" });
+        });
+      }}
+      onHot={ports === undefined ? undefined : setHot}
+    />
+  );
+  return (
+    <section
+      ref={self}
+      data-glide={lane.key}
+      aria-label={lane.title ?? "Single checks"}
+      style={stagger(place)}
+      className={cn("relative isolate flex scroll-mt-4 flex-col gap-4 rounded-[var(--prd-radius-panel)] bg-background p-4 ring-1 ring-inset ring-border", RISE)}
+    >
+      {trouble ? <Tint tone={trouble} /> : null}
+      <h3 className="text-sm font-semibold">{lane.title ?? "Single checks"}</h3>
+      {lane.linked.length > 0 ? (
+        // Room for the ports and the focus ring, which a scrolling box would cut off.
+        <div className="@container -m-2 overflow-x-auto p-2">
+          <div
+            className="relative"
+            style={{ "--node": `clamp(168px, (100cqw - ${(lane.cols - 1) * GAP_X}px) / ${lane.cols}, 296px)`, height: nodeTop(lane.rows) - GAP_Y, width: `calc(${lane.cols} * var(--node) + ${(lane.cols - 1) * GAP_X}px)` } as CSSProperties}
+          >
+            {lane.linked.flatMap((to) =>
+              to.needs.map((k) => {
+                const from = byKey.get(k)!;
+                const dy = nodeTop(to.row) - nodeTop(from.row);
+                const d = dy === 0 ? "M0 50H100" : dy > 0 ? "M0 0C50 0 50 100 100 100" : "M0 100C50 100 50 0 100 0";
+                const ran = from.status === "passing" || from.status === "failing";
+                return (
+                  <svg
+                    key={`${k}>${to.key}`}
+                    aria-hidden
+                    viewBox="0 0 100 100"
+                    preserveAspectRatio="none"
+                    fill="none"
+                    className={cn("absolute overflow-visible transition-opacity duration-[var(--prd-expand)] animate-[prd-draw_420ms_cubic-bezier(0.22,1,0.36,1)_var(--stagger)_backwards] motion-reduce:animate-none", dim(k, to.key) && "opacity-15")}
+                    style={{ ...stagger(2 + from.col * 2), left: `calc(${nodeLeft(from.col)} + var(--node))`, width: GAP_X, top: Math.min(nodeTop(from.row), nodeTop(to.row)) + NODE_H / 2 - (dy === 0 ? 1 : 0), height: Math.abs(dy) || 2 }}
+                  >
+                    <path d={d} vectorEffect="non-scaling-stroke" strokeWidth="2" strokeDasharray={ran ? undefined : "3 5"} stroke="currentColor" className={ran ? cn(TONE_TEXT[STATUS[from.status as CheckDetail["status"]].tone], "opacity-50") : "text-muted-foreground opacity-40"} />
+                    {to.status === "pending" && live ? <path d={d} vectorEffect="non-scaling-stroke" strokeWidth="2" strokeDasharray="4 8" stroke="currentColor" className="text-warning motion-safe:animate-[prd-flow_600ms_linear_infinite]" /> : null}
+                  </svg>
+                );
+              }),
+            )}
+            {lane.linked.filter((n) => n.passes).map((n) => (
+              <span
+                key={n.key}
+                aria-hidden
+                style={{ ...stagger(n.col * 2), left: nodeLeft(n.col), top: nodeTop(n.row) + NODE_H / 2 - 1, width: "var(--node)" }}
+                className={cn(
+                  "absolute transition-opacity duration-[var(--prd-expand)] animate-[prd-draw_420ms_cubic-bezier(0.22,1,0.36,1)_var(--stagger)_backwards] motion-reduce:animate-none",
+                  n.status === "passing" || n.status === "failing" ? cn("h-0.5 bg-current opacity-50", TONE_TEXT[STATUS[n.status].tone]) : "border-t-2 border-dashed border-muted-foreground opacity-40",
+                  dim(n.key) && "opacity-10",
+                )}
+              />
+            ))}
+            {lane.linked.filter((n) => !n.passes).sort((a, b) => a.col - b.col || a.row - b.row).map((n) =>
+              draw(
+                n,
+                { ...stagger(n.col * 2), position: "absolute", left: nodeLeft(n.col), top: nodeTop(n.row), width: "var(--node)" },
+                `${n.needs.length > 0 ? "left" : ""} ${lane.linked.some((o) => o.needs.includes(n.key)) ? "right" : ""}`,
+              ),
+            )}
+          </div>
+        </div>
+      ) : null}
+      {lane.loose.length > 0 ? <div className={cn("grid gap-3.5", lane.linked.length > 0 ? "grid-cols-[repeat(auto-fill,min(100%,296px))] gap-x-11" : "grid-cols-[repeat(auto-fill,minmax(min(100%,208px),1fr))]")}>{lane.loose.map((n, i) => draw(n, { ...stagger(i), position: "relative" }))}</div> : null}
+      {open && check ? (
+        <div ref={panel}>
+          <CheckPanel repo={repo} node={open} check={check} onPick={onPick} />
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+// By repo, commit and file, so it never goes stale.
+const workflowsRead = new Map<string, WorkflowJob[]>();
+
+/** The jobs in each check's workflow file. `jobs` is null while the first ones load; without them the map has no lines. */
+function useWorkflows(repo: string, oid: string, checks: CheckDetail[]) {
+  const rpc = useRpc<typeof rpcContract>();
+  // GitHub's own workflows (code scanning's "dynamic/…") have no file in the repo.
+  const files = [...new Set(checks.flatMap((c) => (c.file?.startsWith(".github/workflows/") ? [c.file] : [])))];
+  const missing = oid ? files.filter((f) => !workflowsRead.has(`${repo}@${oid}:${f}`)).join("\n") : "";
+  const [failed, setFailed] = useState<{ missing: string; message: string } | null>(null);
+  const [, loaded] = useState(0);
+  useEffect(() => {
+    if (!missing) return;
+    let left = false;
+    rpc.call("pr_workflows", { repo, oid, files: missing.split("\n") }).then(
+      (r) => {
+        for (const f of missing.split("\n")) workflowsRead.set(`${repo}@${oid}:${f}`, r[f] ?? []);
+        if (!left) loaded((n) => n + 1);
+      },
+      (cause: unknown) => left || setFailed({ missing, message: cause instanceof Error ? cause.message : String(cause) }),
+    );
+    return () => void (left = true);
+  }, [rpc, repo, oid, missing]);
+  const error = missing && failed?.missing === missing ? failed.message : null;
+  // After a push, or when another workflow starts, the map stays as it was until the new files are read.
+  const last = useRef<Record<string, WorkflowJob[]> | null>(null);
+  const jobs = missing && !error && !last.current ? null : Object.fromEntries(files.map((f) => [f, workflowsRead.get(`${repo}@${oid}:${f}`) ?? last.current?.[f] ?? []]));
+  useEffect(() => {
+    if (jobs) last.current = jobs;
+  });
+  return { error, jobs };
+}
+
+function ChecksTab({ repo, oid, checks, leftOut, live, wanted, onRerun }: {
+  repo: string;
+  /** The commit the checks ran on. */
+  oid: string;
+  checks: CheckDetail[];
+  leftOut: number;
+  live: boolean;
+  /** The check a move on the Overview named, by checkKey; it opens and scrolls into view. */
+  wanted: string | null;
+  onRerun: () => void;
+}) {
+  const [picked, setPicked] = useState<string | null>(() => wanted ?? checks.filter((c) => c.status === "failing").map(checkKey)[0] ?? null);
+  const { jobs, error } = useWorkflows(repo, oid, checks);
+  const list = useGlide<HTMLDivElement>({ resizes: true });
+  const ready = jobs !== null;
+  useEffect(() => {
+    if (wanted && ready) list.current?.querySelector("[data-glide]:has([aria-expanded=true])")?.scrollIntoView({ block: "start", behavior: reducedMotion() ? "auto" : "smooth" });
+  }, [ready]); // once: later reloads must not move you
   if (checks.length === 0) return <EmptyState icon="CircleCheck">No CI checks reported for this PR.</EmptyState>;
-  const attention = checks.filter((c) => c.status === "failing" || c.status === "pending");
-  const rest = checks.filter((c) => c.status === "passing" || c.status === "skipped");
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center gap-x-6 gap-y-4">
         <CheckBar checks={checks} />
         <RerunButton repo={repo} checks={checks} onDone={onRerun} />
       </div>
-      {attention.length > 0 ? (
-        <div className="space-y-3">
-          {attention.map((c, i) => (
-            <AttentionCheck key={`${c.workflow}-${c.name}-${i}`} check={c} live={live} />
-          ))}
-        </div>
-      ) : null}
-      {rest.length > 0 ? (
-        <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))] gap-3">
-          {rest.map((c, i) => (
-            <li key={i} style={stagger(i)} className={cn("relative flex items-center gap-3 rounded-[var(--prd-radius-panel)] px-4 py-3 text-sm", RISE)}>
-              <span className={cn("absolute inset-0 rounded-[inherit] bg-current opacity-[0.06]", TONE_TEXT[STATUS[c.status].tone])} aria-hidden />
-              <Icon name={STATUS[c.status].icon} className={cn("size-5 shrink-0", TONE_TEXT[STATUS[c.status].tone])} aria-hidden />
-              <div className="min-w-0 flex-1">{checkName(c)}</div>
-              {c.isRequired ? <Pill tone="neutral">Required</Pill> : null}
-              {c.url ? (
-                <UrlLink href={c.url} aria-label={`Open ${c.name}`} className="rounded-[var(--prd-radius-control)] p-1 text-muted-foreground transition-colors duration-[var(--prd-hover)] ease-[var(--prd-ease-out)] hover:bg-accent hover:text-foreground">
-                  <Icon name="ExternalLink" className="size-3.5" />
-                </UrlLink>
-              ) : null}
-            </li>
-          ))}
-        </ul>
-      ) : null}
+      {leftOut > 0 ? <p className="text-sm text-muted-foreground">{leftOut} more {leftOut === 1 ? "check is" : "checks are"} only on GitHub.</p> : null}
+      {error ? <ActionError text={`Couldn't read the workflow files, so the jobs are shown without what they wait for: ${error}`} /> : null}
+      <div ref={list} className="space-y-4">
+        {jobs ? checkMap(checks, jobs, leftOut).map((lane, i) => <Lane key={lane.key} repo={repo} lane={lane} live={live} picked={picked} onPick={setPicked} place={i} />) : (
+          <div aria-busy role="status" aria-label="Loading the map of the checks" className="flex gap-11 overflow-hidden p-4">
+            {[0, 1, 2].map((i) => <div key={i} style={{ height: NODE_H }} className={cn("w-[296px] rounded-[var(--prd-radius-panel)]", SHIMMER)} />)}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -2897,6 +3333,7 @@ export function PrDetailView({
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [tab, setTab] = useState<DetailTab | null>(null);
+  const [wantedCheck, setWantedCheck] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
   // The Merge button turns into a tick for a moment.
@@ -2964,7 +3401,7 @@ export function PrDetailView({
   }, [rpc, repo, number, key]);
   useEffect(load, [load]);
   // While checks run, the page keeps itself current; it stops when the last one finishes.
-  const running = detail?.state === "OPEN" && detail.checks.some((c) => c.status === "pending");
+  const running = detail?.state === "OPEN" && detail.checks.some((c) => c.status === "pending" || c.runLive);
   useEffect(() => {
     if (!running) return;
     const timer = window.setInterval(() => {
@@ -3418,7 +3855,10 @@ export function PrDetailView({
           <Segmented
             label="Pull request details"
             value={activeTab}
-            onChange={setTab}
+            onChange={(next) => {
+              setWantedCheck(null);
+              setTab(next);
+            }}
             options={[
               { id: "conversation", label: "Overview", icon: "FileText", count: comments },
               { id: "checks", label: "Checks", icon: "CircleCheck", count: detail.checks.length, countTone: failing > 0 ? "bad" : "neutral" },
@@ -3442,7 +3882,7 @@ export function PrDetailView({
             <PrContext.Provider value={detail}>
             <BatchContext.Provider value={batchContext}>
             <div className="min-w-0">
-            {activeTab === "checks" ? <ChecksTab repo={repo} checks={detail.checks} live={running} onRerun={loadSoon} /> : null}
+            {activeTab === "checks" ? <ChecksTab key={key} repo={repo} oid={detail.headOid} checks={detail.checks} leftOut={detail.checksLeftOut} live={running} wanted={wantedCheck} onRerun={loadSoon} /> : null}
             {activeTab === "files" ? (
               <FilesTab
                 repo={repo}
@@ -3479,7 +3919,7 @@ export function PrDetailView({
               <ConversationTab
                 pr={detail}
                 end={summary?.mergedAt ?? summary?.closedAt ?? null}
-                onGo={(go) => ("tab" in go ? setTab(go.tab) : "thread" in go ? jump(go.thread, "threads") : onOpenPr(repo, go.pr))}
+                onGo={(go) => ("tab" in go ? (setWantedCheck(go.check ?? null), setTab(go.tab)) : "thread" in go ? jump(go.thread, "threads") : onOpenPr(repo, go.pr))}
                 onPosted={reviewed}
               />
             ) : null}
