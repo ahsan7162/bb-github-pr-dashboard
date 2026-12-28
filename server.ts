@@ -32,14 +32,19 @@ import {
   prForAgent,
   nextCheckMinutes,
   pushText,
+  stepLog,
   toDetail,
   toFiles,
+  toJob,
+  workflowJobs,
   toList,
   toWatched,
   withDetails,
   type Alert,
+  type Job,
   type RawBranch,
   type RawDetail,
+  type RawJob,
   type RawPr,
   type RawSearch,
   type RestFile,
@@ -187,13 +192,18 @@ const detailSchema = z.object({
       awaitingReply: z.boolean(),
     }),
   ),
+  checksLeftOut: z.number(),
   checks: z.array(
     z.object({
       name: z.string(),
       workflow: z.string().nullable(),
+      file: z.string().nullable(),
+      runLive: z.boolean(),
       isRequired: z.boolean(),
       status: z.enum(["failing", "pending", "passing", "skipped"]),
       conclusion: z.string().nullable(),
+      startedAt: z.string().nullable(),
+      completedAt: z.string().nullable(),
       url: z.string().nullable(),
       title: z.string().nullable(),
       summary: z.string().nullable(),
@@ -237,6 +247,7 @@ const prRef = z
 // GitHub GraphQL node ids are short base64-ish strings.
 const loginSchema = z.string().regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/, "Expected a GitHub login");
 const nodeId = z.string().regex(/^[A-Za-z0-9_=-]{1,100}$/, "Expected a GitHub node id");
+const jobRef = prRef.pick({ repo: true }).extend({ jobId: z.string().regex(/^\d{1,20}$/, "Expected a job id") }).strict();
 const commentBody = z.string().trim().min(1, "Write something first").max(65_000, "GitHub comments are limited to about 65,000 characters");
 
 export const rpcContract = defineRpcContract({
@@ -375,6 +386,41 @@ export const rpcContract = defineRpcContract({
     input: prRef.pick({ repo: true }).extend({ runIds: z.array(z.string().regex(/^\d{1,20}$/, "Expected a run id")).min(1).max(50) }).strict(),
     output: z.object({ started: z.number(), refused: z.string().nullable() }),
   },
+  /** Read-only: the jobs in these workflow files at a commit, and what each waits for. A file GitHub does not show is left out. */
+  pr_workflows: {
+    input: prRef
+      .pick({ repo: true })
+      .extend({ oid: z.string().regex(/^[0-9a-f]{40}$/, "Expected a commit id"), files: z.array(z.string().max(300).regex(/^\.github\/workflows\/[^/\n]+\.ya?ml$/, "Expected a workflow file")).min(1).max(50) })
+      .strict(),
+    output: z.record(z.string(), z.array(z.object({ id: z.string(), name: z.string().nullable(), needs: z.array(z.string()) }))),
+  },
+  /** Read-only: the steps of one GitHub Actions job. */
+  pr_check_job: {
+    input: jobRef,
+    output: z.object({
+      attempt: z.number(),
+      done: z.boolean(),
+      startedAt: z.string().nullable(),
+      completedAt: z.string().nullable(),
+      steps: z.array(
+        z.object({
+          number: z.number(),
+          name: z.string(),
+          status: z.enum(["failing", "pending", "passing", "skipped", "waiting"]),
+          startedAt: z.string().nullable(),
+          completedAt: z.string().nullable(),
+        }),
+      ),
+    }),
+  },
+  /** Read-only: one step's part of a finished job's log; `cut` counts the lines left off its start. */
+  pr_check_log: {
+    input: jobRef.extend({ step: z.number().int().positive() }).strict(),
+    output: z.object({
+      lines: z.array(z.object({ kind: z.enum(["text", "head", "command", "warning", "error"]), text: z.string() })),
+      cut: z.number(),
+    }),
+  },
   pr_merge: {
     input: z
       .object({ prId: nodeId, headOid: z.string().regex(/^[0-9a-f]{40}$/, "Expected a commit id"), method: z.enum(["MERGE", "SQUASH", "REBASE"]) })
@@ -440,6 +486,10 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+/** What one step shows of its log, from the end, and the longest log worth reading for it. */
+const LOG_LINES = 1_000;
+const LOG_BYTES = 25_000_000;
+
 const GH_MISSING =
   "GitHub CLI (gh) was not found. Install it from https://cli.github.com and run `gh auth login`, or set a GitHub token in this plugin's settings.";
 const GH_LOGGED_OUT =
@@ -501,7 +551,7 @@ export default async function plugin(bb: BbPluginApi) {
       type: "string",
       label: "GitHub token (optional)",
       description:
-        "Leave empty to use the GitHub CLI login on this machine. Otherwise a token with `repo` scope (classic), or Pull requests read and write, Checks read, plus Actions write to re-run jobs and Contents write to merge or delete a branch (fine-grained); authorize it for SSO orgs. Write access is only used when you click.",
+        "Leave empty to use the GitHub CLI login on this machine. Otherwise a token with `repo` scope (classic), or Pull requests read and write, Checks read, Actions read for a check's steps and logs (write to re-run jobs), Contents read for the lines between jobs (write to merge or delete a branch) (fine-grained); authorize it for SSO orgs. Write access is only used when you click.",
       secret: true,
     },
     notifyCi: {
@@ -728,6 +778,39 @@ export default async function plugin(bb: BbPluginApi) {
     return toDetail(pr, data.viewer.login);
   }
 
+  async function loadWorkflows(repo: string, oid: string, files: string[]) {
+    const [owner, name] = repo.split("/");
+    const { repository } = await graphql<{ repository: Record<string, { text?: string | null } | null> | null }>(
+      `query($owner: String!, $name: String!, ${files.map((_, i) => `$f${i}: String!`).join(", ")}) { repository(owner: $owner, name: $name) {
+        ${files.map((_, i) => `f${i}: object(expression: $f${i}) { ... on Blob { text } }`).join(" ")}
+      } }`,
+      { owner, name, ...Object.fromEntries(files.map((file, i) => [`f${i}`, `${oid}:${file}`])) },
+    );
+    return Object.fromEntries(files.flatMap((file, i) => {
+      const text = repository?.[`f${i}`]?.text;
+      return text ? [[file, workflowJobs(text)]] : [];
+    }));
+  }
+
+  // The last log read, as its steps are usually opened one after another. A finished job's log never changes.
+  let lastLog: { jobId: string; loaded: Promise<[Job, string]> } | null = null;
+
+  const loadJob = async (repo: string, jobId: string) => toJob((await (await github(`/repos/${repo}/actions/jobs/${jobId}`)).json()) as RawJob);
+
+  async function loadLog(repo: string, jobId: string): Promise<string> {
+    const res = await github(`/repos/${repo}/actions/jobs/${jobId}/logs`).catch((cause: unknown) => {
+      // GitHub deletes logs after the time its repo sets.
+      if (/\((404|410)\)$/.test(String(cause))) throw new experimental_PluginRpcRefusal({ code: "not_found", message: "GitHub has no log for this job any more." });
+      throw cause;
+    });
+    const size = Number(res.headers.get("content-length"));
+    if (size > LOG_BYTES) {
+      await res.body?.cancel();
+      throw new experimental_PluginRpcRefusal({ code: "invalid", message: `This job's log is too long to show here (${Math.round(size / 1e6)} MB).` });
+    }
+    return res.text();
+  }
+
   // Read-only: any agent thread can run it with your GitHub login, so nothing here may write.
   bb.cli.register({
     name: "prs",
@@ -923,6 +1006,20 @@ export default async function plugin(bb: BbPluginApi) {
         started: results.filter((r) => r.status === "fulfilled").length,
         refused: failed ? (failed.reason instanceof Error ? failed.reason.message : String(failed.reason)) : null,
       };
+    },
+    pr_workflows: ({ repo, oid, files }) => loadWorkflows(repo, oid, files),
+    pr_check_job: ({ repo, jobId }) => loadJob(repo, jobId),
+    pr_check_log: async ({ repo, jobId, step }) => {
+      if (lastLog?.jobId !== jobId) {
+        const loaded = Promise.all([loadJob(repo, jobId), loadLog(repo, jobId)]);
+        lastLog = { jobId, loaded };
+        // A failed try is not kept, so opening the step again asks again.
+        loaded.catch(() => (lastLog = lastLog?.loaded === loaded ? null : lastLog));
+      }
+      const [job, log] = await lastLog.loaded;
+      const lines = stepLog(log, job.steps, step);
+      const cut = Math.max(0, lines.length - LOG_LINES);
+      return { lines: lines.slice(cut).map((l) => ({ ...l, text: l.text.slice(0, 2_000) })), cut };
     },
     pr_merge: async ({ prId, headOid, method }) => {
       const data = await graphql<{ mergePullRequest: { pullRequest: { state: string } | null } | null }>(

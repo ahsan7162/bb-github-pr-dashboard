@@ -64,7 +64,9 @@ interface RawContext {
   summary?: string | null;
   checkSuite?: {
     app: { name: string } | null;
-    workflowRun: { workflow: { name: string } } | null;
+    /** Only the PR page asks for the status and the file. */
+    status?: string;
+    workflowRun: { workflow: { name: string }; file?: { path: string } | null } | null;
   } | null;
   annotations?: {
     nodes: {
@@ -75,6 +77,7 @@ interface RawContext {
     }[];
   };
   startedAt?: string | null;
+  completedAt?: string | null;
   context?: string;
   createdAt?: string;
   state?: string;
@@ -295,9 +298,11 @@ export function decidingChecks(checks: CheckDetail[]): CheckDetail[] {
   return required.length > 0 ? required : checks;
 }
 
+const runsUrl = (repo: string) => `https://github.com/${repo}/actions/runs/`.toLowerCase();
+
 /** The GitHub Actions runs of this repo with a failed job, from the checks' links; other CI tools have none. */
 export function failedRunIds(repo: string, checks: Pick<CheckDetail, "status" | "url">[]): string[] {
-  const prefix = `https://github.com/${repo}/actions/runs/`.toLowerCase();
+  const prefix = runsUrl(repo);
   return [
     ...new Set(
       checks.flatMap((c) => {
@@ -353,7 +358,7 @@ export interface Move {
   detail?: string;
   /** Who makes it, when that is not you. */
   who?: string;
-  go?: { tab: "checks" | "files" | "commits" } | { thread: string } | { pr: number };
+  go?: { tab: "checks" | "files" | "commits"; /** The check to open, by its subjectKey. */ check?: string } | { thread: string } | { pr: number };
 }
 
 /** What an open PR waits for: from you, and from everyone else. */
@@ -372,7 +377,7 @@ export function nextMoves(d: PrDetail): { yours: Move[]; others: Move[] } {
   if (d.conflicts) add(author, `fix the conflicts with ${d.baseRefName}`, { id: "conflicts", kind: "branch", tone: "bad" });
   const checks = decidingChecks(d.checks);
   for (const c of checks.filter((c) => c.status === "failing")) {
-    add(author, `fix ${c.name}`, { id: `check:${c.workflow}/${c.name}`, kind: "check", tone: "bad", detail: c.annotations[0]?.message, go: { tab: "checks" } });
+    add(author, `fix ${c.name}`, { id: `check:${c.workflow}/${c.name}`, kind: "check", tone: "bad", detail: c.annotations[0]?.message, go: { tab: "checks", check: subjectKey({ kind: "check", check: c }) } });
   }
   for (const t of d.threads.filter((t) => !t.isResolved && !t.isPending)) {
     const last = t.comments.at(-1);
@@ -403,8 +408,8 @@ export function nextMoves(d: PrDetail): { yours: Move[]; others: Move[] } {
   }
   if (d.isDraft) add(author, "mark it ready for review", { id: "draft", kind: "draft", tone: "neutral" });
   if (d.behind) add(author, `update the branch with ${d.baseRefName}`, { id: "behind", kind: "branch", tone: "warn" });
-  const running = checks.filter((c) => c.status === "pending").length;
-  if (running > 0) add(count(running, "check"), "finish", { id: "running", kind: "check", tone: "warn", go: { tab: "checks" } });
+  const running = checks.filter((c) => c.status === "pending");
+  if (running.length > 0) add(count(running.length, "check"), "finish", { id: "running", kind: "check", tone: "warn", go: { tab: "checks", check: subjectKey({ kind: "check", check: running[0]! }) } });
   if (d.stackedOn) add(`#${d.stackedOn.number}`, "merge first", { id: "stack", kind: "merge", tone: "neutral", detail: d.stackedOn.title, go: { pr: d.stackedOn.number } });
   return moves;
 }
@@ -508,10 +513,18 @@ export interface CheckDetail {
   name: string;
   /** The pipeline: the Actions workflow, else the CI app (e.g. Jenkins). */
   workflow: string | null;
+  /** The workflow's file, for GitHub Actions on the PR page. */
+  file: string | null;
+  /** The run it belongs to has not ended, so jobs may still be added. */
+  runLive: boolean;
   /** The branch's rules need it to merge. Only the PR page asks GitHub; false elsewhere. */
   isRequired: boolean;
   status: CheckStatus;
   conclusion: string | null;
+  /** Null for a commit status, which only says when it was reported. */
+  startedAt: string | null;
+  /** Only the PR page asks GitHub; null elsewhere, and while it runs. */
+  completedAt: string | null;
   url: string | null;
   title: string | null;
   summary: string | null;
@@ -524,9 +537,13 @@ export function checkOf(c: RawContext): CheckDetail {
     return {
       name: c.context ?? "status",
       workflow: null,
+      file: null,
+      runLive: false,
       isRequired: c.isRequired ?? false,
       status: FAILED_STATUS.has(state) ? "failing" : state === "SUCCESS" ? "passing" : "pending",
       conclusion: state || null,
+      startedAt: null,
+      completedAt: c.createdAt ?? null,
       url: c.targetUrl ?? null,
       title: c.description ?? null,
       summary: null,
@@ -545,9 +562,13 @@ export function checkOf(c: RawContext): CheckDetail {
     name: c.name ?? "check",
     workflow:
       c.checkSuite?.workflowRun?.workflow.name ?? c.checkSuite?.app?.name ?? null,
+    file: c.checkSuite?.workflowRun?.file?.path ?? null,
+    runLive: !!c.checkSuite?.workflowRun?.file && !!c.checkSuite.status && c.checkSuite.status !== "COMPLETED",
     isRequired: c.isRequired ?? false,
     status,
     conclusion,
+    startedAt: c.startedAt ?? null,
+    completedAt: c.completedAt ?? null,
     url: c.detailsUrl ?? null,
     title: c.title || null,
     summary: c.summary || null,
@@ -574,6 +595,269 @@ export function latestChecks(contexts: RawContext[]): CheckDetail[] {
     if ((latest.get(key)?.at ?? "") <= at) latest.set(key, { at, check });
   }
   return [...latest.values()].map((v) => v.check);
+}
+
+// ---- The map of a PR's checks: which job waited for which ----
+
+export interface WorkflowJob {
+  id: string;
+  name: string | null;
+  needs: string[];
+}
+
+/**
+ * A workflow file's jobs and what each one waits for, which GitHub's API does not tell. It reads only
+ * the lines it needs: a file written in an unusual way gives fewer links, never wrong ones.
+ */
+export function workflowJobs(yaml: string): WorkflowJob[] {
+  const plain = (s: string) => s.trim().replace(/^(["'])(.*)\1$/, "$2");
+  const jobs: WorkflowJob[] = [];
+  let inJobs = false;
+  let jobAt = -1;
+  let keyAt = -1;
+  let inNeeds = false;
+  for (const raw of yaml.replace(/needs:\s*\[[^\]]*\]/g, (list) => list.replace(/\s+/g, " ")).split(/\r?\n/)) {
+    const line = raw.replace(/(^|\s)#.*$/, "").trimEnd();
+    const at = line.search(/\S/);
+    if (at < 0) continue;
+    if (at === 0) {
+      inJobs = line === "jobs:";
+      continue;
+    }
+    if (!inJobs) continue;
+    if (jobAt < 0) jobAt = at;
+    const [, key, value = ""] = line.match(/^\s*["']?([\w-]+)["']?:(?:\s+(.*))?$/) ?? [];
+    const job = jobs.at(-1);
+    if (at === jobAt) {
+      if (key) jobs.push({ id: key, name: null, needs: [] });
+      keyAt = -1;
+      inNeeds = false;
+    } else if (job && inNeeds && /^\s*- /.test(line)) {
+      job.needs.push(plain(line.replace(/^\s*- /, "")));
+    } else if (job && (keyAt < 0 || at === keyAt)) {
+      keyAt = at;
+      inNeeds = key === "needs" && value === "";
+      if (key === "name") job.name = plain(value);
+      if (key === "needs" && value) job.needs = value.replace(/^\[|\]$/g, "").split(",").map(plain).filter(Boolean);
+    }
+  }
+  return jobs;
+}
+
+export interface MapNode {
+  /** Unique in its lane. */
+  key: string;
+  name: string;
+  /** One, or every copy a matrix or a called workflow made of the job, the worst first. None: it has not started. */
+  checks: CheckDetail[];
+  status: CheckStatus | "waiting";
+  /** Keys of the nodes it waited for, without those another of them already waited for. */
+  needs: string[];
+  col: number;
+  /** Can end in .5: a short column sits in the middle. */
+  row: number;
+  /** Not a job but the free place where a line passes a column, so it never runs behind a job it has nothing to do with. */
+  passes?: true;
+}
+export interface CheckLane {
+  key: string;
+  /** The workflow; null for the lane of checks that stand alone. */
+  title: string | null;
+  linked: MapNode[];
+  loose: MapNode[];
+  cols: number;
+  rows: number;
+}
+
+/** How well a check's name fits a job: the letters they share, or -1. A name's ${{ … }} can be anything. */
+function fit(job: WorkflowJob, check: string): number {
+  const parts = (job.name ?? job.id).split(/\$\{\{.*?\}\}/);
+  const name = parts.map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".*");
+  return new RegExp(`^${name}( \\(.*)?( / .*)?$`, "s").test(check) ? parts.join("").length : -1;
+}
+
+/** Checks as lanes, one per workflow with two jobs or more, those in trouble first. `files` holds each workflow file's jobs. */
+export function checkMap(checks: readonly CheckDetail[], files: Record<string, WorkflowJob[]>, leftOut = 0): CheckLane[] {
+  const worst = (list: readonly { status: MapNode["status"] }[]) => Math.min(...list.map((c) => (c.status === "waiting" ? 9 : CHECK_ORDER[c.status])));
+  const node = (key: string, name: string, own: CheckDetail[]): MapNode => ({
+    key, name, checks: own, needs: [], col: 0, row: 0,
+    status: own.length === 0 ? "waiting" : own.reduce((a, b) => (CHECK_ORDER[b.status] < CHECK_ORDER[a.status] ? b : a)).status,
+  });
+  const lanes: CheckLane[] = [];
+  const alone: MapNode[] = [];
+  for (const file of new Set(checks.map((c) => c.file))) {
+    const own = checks.filter((c) => c.file === file);
+    const single = (c: CheckDetail) => node(subjectKey({ kind: "check", check: c }), c.name, [c]);
+    if (file === null) {
+      alone.push(...own.map(single));
+      continue;
+    }
+    const jobs = files[file] ?? [];
+    const jobOf = new Map(own.map((c) => {
+      const best = jobs.map((job) => ({ job, score: fit(job, c.name) })).sort((a, b) => b.score - a.score)[0];
+      return [c, best && best.score >= 0 ? best.job : null];
+    }));
+    const strangers = own.filter((c) => !jobOf.get(c));
+    // With a check that fits no job, or checks left out, a job without checks may have run after all.
+    const waiting = strangers.length === 0 && leftOut === 0 && own.some((c) => c.runLive);
+    const nodes = jobs.flatMap((job) => {
+      const copies = own.filter((c) => jobOf.get(c) === job);
+      if (copies.length === 0 && !waiting) return [];
+      // "ESLint v${{ … }}" is "ESLint": what touches the part that changes goes too.
+      const name = (job.name ?? "").replace(/\S*\$\{\{.*$/s, "").replace(/[\s([{:,/-]+$/, "") || job.id;
+      return [{ ...node(job.id, copies.length === 1 ? copies[0]!.name : name, copies), needs: job.needs }];
+    });
+    const byKey = new Map(nodes.map((n) => [n.key, n]));
+    const before = (n: MapNode, seen = new Set<string>()): Set<string> => {
+      for (const k of n.needs) if (byKey.has(k) && !seen.has(k)) before(byKey.get(k)!, seen.add(k));
+      return seen;
+    };
+    const all = new Map(nodes.map((n) => [n.key, before(n)]));
+    for (const n of nodes) n.needs = n.needs.filter((k) => byKey.has(k) && k !== n.key && !n.needs.some((other) => other !== k && all.get(other)?.has(k)));
+    const linked = nodes.filter((n) => n.needs.length > 0 || nodes.some((o) => o.needs.includes(n.key)));
+    const columns: MapNode[][] = [];
+    // A job comes after everything it waited for, so the longest way there is how many levels lie before it.
+    const level = (n: MapNode): number => Math.max(0, ...n.needs.map((k) => (all.get(k)!.has(n.key) ? 0 : level(byKey.get(k)!) + 1)));
+    for (const n of linked) (columns[(n.col = level(n))] ??= []).push(n);
+    for (const n of [...linked]) {
+      n.needs = n.needs.map((k) => {
+        const from = byKey.get(k)!;
+        for (let col = from.col + 1; col < n.col; col++) {
+          const key = `${from.key} past ${col}`;
+          if (!byKey.has(key)) {
+            const pass: MapNode = { ...from, key, needs: [k], col, passes: true };
+            byKey.set(key, pass);
+            linked.push(pass);
+            columns[col]!.push(pass);
+          }
+          k = key;
+        }
+        return k;
+      });
+    }
+    const rows = Math.max(0, ...columns.map((c) => c.length));
+    for (const column of columns) {
+      const from = (n: MapNode) => n.needs.reduce((sum, k) => sum + byKey.get(k)!.row, 0) / (n.needs.length || 1);
+      column.sort((a, b) => from(a) - from(b)).forEach((n, i) => (n.row = i + (rows - column.length) / 2));
+    }
+    const loose = [...nodes.filter((n) => !linked.includes(n)), ...strangers.map(single)].sort((a, b) => worst([a]) - worst([b]));
+    if (linked.length + loose.length === 1) alone.push(...loose);
+    else lanes.push({ key: file, title: own[0]!.workflow ?? file, linked, loose, cols: columns.length, rows });
+  }
+  if (alone.length > 0) lanes.push({ key: "alone", title: null, linked: [], loose: alone.sort((a, b) => worst([a]) - worst([b])), cols: 0, rows: 0 });
+  return lanes.sort((a, b) => worst([...a.linked, ...a.loose]) - worst([...b.linked, ...b.loose]));
+}
+
+// ---- One GitHub Actions job: its steps, and each step's part of the log ----
+
+export interface JobStep {
+  /** GitHub's own number: links use it, and it skips some. */
+  number: number;
+  name: string;
+  status: CheckStatus | "waiting";
+  startedAt: string | null;
+  completedAt: string | null;
+}
+export interface Job {
+  attempt: number;
+  /** It will not change any more: a re-run is a new job. */
+  done: boolean;
+  startedAt: string | null;
+  completedAt: string | null;
+  steps: JobStep[];
+}
+export interface RawJob {
+  run_attempt?: number;
+  status: string;
+  started_at: string | null;
+  completed_at: string | null;
+  steps?: { number: number; name: string; status: string; conclusion: string | null; started_at?: string | null; completed_at?: string | null }[];
+}
+export type LogLine = { kind: "text" | "head" | "command" | "warning" | "error"; text: string };
+
+/** The GitHub Actions job behind a check of this repo; null for other CI tools, whose steps GitHub does not have. */
+export function jobIdOf(repo: string, url: string | null): string | null {
+  const prefix = runsUrl(repo);
+  if (!url?.toLowerCase().startsWith(prefix)) return null;
+  return url.slice(prefix.length).match(/^\d+\/job\/(\d+)/)?.[1] ?? null;
+}
+
+/** "35s", "4m 12s" or "1h 3m" between two times; null without both. */
+export function took(from: string | null, to: string | null): string | null {
+  if (!from || !to) return null;
+  // A skipped job can end before it starts.
+  const s = Math.max(0, Math.round((Date.parse(to) - Date.parse(from)) / 1000));
+  if (s < 60) return `${s}s`;
+  return s < 3600 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+}
+
+export function toJob(raw: RawJob): Job {
+  return {
+    attempt: raw.run_attempt ?? 1,
+    done: raw.status === "completed",
+    startedAt: raw.started_at,
+    completedAt: raw.completed_at,
+    steps: (raw.steps ?? []).map((s) => ({
+      number: s.number,
+      name: s.name,
+      status:
+        s.status !== "completed"
+          ? s.status === "in_progress" ? "pending" : "waiting"
+          : s.conclusion === "success" ? "passing" : FAILED_RUN.has(s.conclusion?.toUpperCase() ?? "") ? "failing" : "skipped",
+      startedAt: s.started_at ?? null,
+      completedAt: s.completed_at ?? null,
+    })),
+  };
+}
+
+/** The line a step's output opens with. Null for the few that have none of their own. */
+function opening(step: JobStep, steps: readonly JobStep[]): RegExp | null {
+  if (step.name === "Set up job") return null;
+  // Self-hosted runners start containers with a hook of their own.
+  if (step.name === "Initialize containers") return /^##\[group\](Run |Checking docker version)/;
+  if (step.name === "Stop containers") return /^(##\[group\]Run |Stop and remove container)/;
+  if (step.name === "Complete job") return /^(Evaluate and set job outputs|Cleaning up orphan)/;
+  if (/^(Set up|Complete) runner$/.test(step.name)) return /^A job (started|completed) hook/;
+  // Your own step may be called "Post results": only "Post <another step>" is its cleanup.
+  return steps.some((s) => step.name === `Post ${s.name}`) ? /^Post job cleanup\./ : /^##\[group\]Run /;
+}
+
+/**
+ * One step's part of a job's log. GitHub gives the log in one piece and a step's start only to the second,
+ * so a step begins at its opening line from that second on, and ends where the next one begins.
+ */
+export function stepLog(log: string, steps: readonly JobStep[], number: number): LogLine[] {
+  const lines = log.replace(/^\uFEFF/, "").trimEnd().split("\n").map((line) => {
+    const m = line.match(/^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)\.\d+Z ?/);
+    // A progress bar rewrites its line: keep how it ended.
+    return { at: m?.[1] ?? null, text: line.slice(m?.[0].length ?? 0).trimEnd().split("\r").pop()!.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "") };
+  });
+  let from = 0;
+  let begins = -1;
+  for (const step of steps) {
+    if (!step.startedAt || step.status === "skipped") continue;
+    const second = step.startedAt.slice(0, 19);
+    const first = lines.findIndex((l, i) => i >= from && l.at !== null && l.at >= second);
+    const opens = opening(step, steps);
+    const own = opens && first >= 0 ? lines.findIndex((l, i) => i >= first && opens.test(l.text)) : -1;
+    const at = own >= 0 ? own : first >= 0 ? first : lines.length;
+    if (begins >= 0) return readable(lines.slice(begins, at));
+    if (step.number === number) begins = at;
+    from = at + 1;
+  }
+  return begins < 0 ? [] : readable(lines.slice(begins));
+}
+
+const LOG_KIND: Record<string, LogLine["kind"]> = { error: "error", warning: "warning", group: "head", section: "head", command: "command", notice: "text", debug: "text" };
+
+/** GitHub's ##[…] marks turned into kinds, without the ones that only tell its own page how to fold. */
+function readable(lines: { text: string }[]): LogLine[] {
+  return lines.flatMap(({ text }): LogLine[] => {
+    const m = text.match(/^(?:##)?\[([a-z-]+)[^\]]*\](.*)$/);
+    if (!m || (!text.startsWith("##") && m[1] !== "command")) return [{ kind: "text", text }];
+    const kind = LOG_KIND[m[1]!];
+    return kind ? [{ kind, text: m[2]! }] : [];
+  });
 }
 
 // ---- Detail view ----
@@ -698,6 +982,8 @@ export interface PrDetail {
   threads: Thread[];
   /** Failing first, then running, passing, skipped. */
   checks: CheckDetail[];
+  /** Checks past the first 100, which GitHub gives in one go. */
+  checksLeftOut: number;
   /** Asked-for reviewers first, then everyone else who reviewed; never the author. */
   reviewers: Reviewer[];
   labels: Label[];
@@ -798,7 +1084,7 @@ export interface RawDetail {
     }[];
   };
   commits: {
-    nodes: { commit: { statusCheckRollup: { contexts: { nodes: RawContext[] } } | null } }[];
+    nodes: { commit: { statusCheckRollup: { contexts: { totalCount?: number; nodes: RawContext[] } } | null } }[];
   };
   viewerLatestReview?: { commit: { oid: string } | null } | null;
   viewerCanUpdate?: boolean;
@@ -889,7 +1175,8 @@ export function toDetail(raw: RawDetail, viewer = ""): PrDetail {
         reviewState: r.state,
       })),
   ].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  const contexts = raw.commits.nodes[0]?.commit.statusCheckRollup?.contexts.nodes ?? [];
+  const rollup = raw.commits.nodes[0]?.commit.statusCheckRollup?.contexts;
+  const contexts = rollup?.nodes ?? [];
   return {
     id: raw.id ?? "",
     viewer,
@@ -926,6 +1213,7 @@ export function toDetail(raw: RawDetail, viewer = ""): PrDetail {
     // Array sort is stable, so GitHub's order survives within each group.
     threads: threads.sort((a, b) => Number(a.isResolved) - Number(b.isResolved)),
     checks: latestChecks(contexts).sort((a, b) => CHECK_ORDER[a.status] - CHECK_ORDER[b.status]),
+    checksLeftOut: Math.max(0, (rollup?.totalCount ?? 0) - contexts.length),
     commits: (raw.history?.nodes ?? [])
       .map(({ commit: c }) => ({
         oid: c.oid,

@@ -105,9 +105,9 @@ export const PR_DETAIL_QUERY = `query($owner: String!, $name: String!, $number: 
     } } }
     comments(last: 100) { nodes { ${COMMENT} } }
     reviews(last: 50) { nodes { author { login avatarUrl(size: 64) } state body submittedAt url } }
-    commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
+    commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { totalCount nodes {
       __typename
-      ... on CheckRun { ${CHECK_RUN} isRequired(pullRequestNumber: $number) title summary
+      ... on CheckRun { ${CHECK_RUN} checkSuite { status workflowRun { file { path } } } completedAt isRequired(pullRequestNumber: $number) title summary
         annotations(first: 20) { nodes { message path annotationLevel location { start { line } } } } }
       ... on StatusContext { context state description targetUrl createdAt isRequired(pullRequestNumber: $number) }
     } } } } } }

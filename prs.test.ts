@@ -1,7 +1,7 @@
 // Run: node --test prs.test.ts   (Node 22.18+ strips the types itself)
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { FOCUS, leadBlocker, prSteps, saidByStops, nextMoves, storyOf, gist, commitsSinceReview, detailSteps, canMerge, detailBlockersOf, jiraHref, jiraPrefixes, jiraSite, linkJira, findingsPrompt, fixSubjects, subjectKey, projectFor, linkCandidates, isSetAside, mergeAlerts, nextCheckMinutes, parsePrsArgs, prForAgent, agentTarget, canSubmitReview, checkOf, canDeleteBranch, failedRunIds, filesHeadOid, fixPrompt, repoOfRemote, matchesSearch, commentRange, commentTarget, fullPatch, prFromUrl, rangeFromSelection, diffWatch, latestChecks, parsePatch, pushText, reviewEvents, seePr, snoozeUntil, stackOf, threadStatus, toDetail, toFiles, toList, toPr, toWatched, withDetails, type AgentThread, type Alert, type RawDetail, type RawPr, type RawWatchPr, type Thread, type Watched } from "./prs.ts";
+import { FOCUS, leadBlocker, prSteps, saidByStops, nextMoves, storyOf, gist, commitsSinceReview, detailSteps, canMerge, detailBlockersOf, jiraHref, jiraPrefixes, jiraSite, linkJira, findingsPrompt, fixSubjects, subjectKey, projectFor, linkCandidates, isSetAside, mergeAlerts, nextCheckMinutes, parsePrsArgs, prForAgent, agentTarget, canSubmitReview, checkOf, canDeleteBranch, failedRunIds, jobIdOf, took, toJob, stepLog, checkMap, workflowJobs, filesHeadOid, fixPrompt, repoOfRemote, matchesSearch, commentRange, commentTarget, fullPatch, prFromUrl, rangeFromSelection, diffWatch, latestChecks, parsePatch, pushText, reviewEvents, seePr, snoozeUntil, stackOf, threadStatus, toDetail, toFiles, toList, toPr, toWatched, withDetails, type AgentThread, type Alert, type CheckDetail, type RawDetail, type RawPr, type RawWatchPr, type Thread, type Watched } from "./prs.ts";
 import { detailsQuery, LIST_TABS, listQuery } from "./queries.ts";
 
 test("every tab's request also asks which PRs name you; only open tabs load details", () => {
@@ -91,6 +91,119 @@ test("the files' commit comes from the first file that still exists; a deleted o
 test("failed checks wait twice as long each time, up to an hour, and never less than your setting", () => {
   assert.deepEqual([0, 1, 2, 3, 4, 50].map((n) => nextCheckMinutes(5, n)), [5, 10, 20, 40, 60, 60]);
   assert.equal(nextCheckMinutes(60, 3), 60);
+});
+
+test("only this repo's GitHub Actions jobs have steps to read", () => {
+  assert.equal(jobIdOf("o/r", "https://github.com/O/r/actions/runs/12/job/34?pr=5"), "34");
+  for (const url of ["https://github.com/other/r/actions/runs/12/job/34", "https://github.com/o/r/actions/runs/12", "https://ci.example.com/job/34", null]) assert.equal(jobIdOf("o/r", url), null);
+});
+
+test("how long a check took", () => {
+  const at = (s: number) => new Date(Date.UTC(2026, 0, 1) + s * 1000).toISOString();
+  assert.deepEqual([35, 252, 3780].map((s) => took(at(0), at(s))), ["35s", "4m 12s", "1h 3m"]);
+  assert.equal(took(at(1), at(0)), "0s"); // GitHub ends a skipped job before it starts
+  assert.equal(took(at(0), null), null);
+});
+
+test("a job's log is cut into its steps, at each step's opening line", () => {
+  const step = (number: number, name: string, second: number, conclusion: string | null = "success", status = "completed") =>
+    ({ number, name, status, conclusion, started_at: conclusion === "skipped" ? null : `2026-01-01T10:00:0${second}Z`, completed_at: null });
+  const job = toJob({ status: "completed", started_at: null, completed_at: null, steps: [
+    step(1, "Set up job", 0), step(2, "Checkout", 1), step(3, "Lint", 2, "skipped"), step(4, "Test", 2, "failure"), step(7, "Post Checkout", 3), step(8, "Complete job", 3),
+  ] });
+  assert.deepEqual(job.steps.map((s) => s.status), ["passing", "passing", "skipped", "failing", "passing", "passing"]);
+  const t = (second: string, text: string) => `2026-01-01T10:00:0${second}00000Z ${text}`;
+  const log = "\uFEFF" + [
+    t("0.10", "Current runner version"), t("1.20", "end of set up"), t("1.30", "##[group]Run actions/checkout@v4"), t("1.31", "##[endgroup]"),
+    // The checkout still prints in the second the tests start.
+    t("2.05", "HEAD is now at 1a2b"), t("2.40", "##[group]Run npm test"), t("2.41", "[command]npm test"), t("2.50", "\x1b[31m1 failed\x1b[0m"), "  a line without a time",
+    t("2.60", "10%\r100%"), t("3.10", "##[error]Process completed with exit code 1."), t("3.20", "Post job cleanup."), t("3.90", "Cleaning up orphan processes"),
+  ].join("\n") + "\n";
+  const text = (n: number) => stepLog(log, job.steps, n).map((l) => l.text);
+  assert.deepEqual(text(1), ["Current runner version", "end of set up"]);
+  assert.deepEqual(text(2), ["Run actions/checkout@v4", "HEAD is now at 1a2b"]);
+  assert.deepEqual(stepLog(log, job.steps, 4), [
+    { kind: "head", text: "Run npm test" }, { kind: "command", text: "npm test" }, { kind: "text", text: "1 failed" }, { kind: "text", text: "  a line without a time" },
+    { kind: "text", text: "100%" }, { kind: "error", text: "Process completed with exit code 1." },
+  ]);
+  assert.deepEqual(text(7), ["Post job cleanup."]);
+  assert.deepEqual(text(8), ["Cleaning up orphan processes"]);
+  assert.deepEqual([text(3), text(99)], [[], []]);
+  assert.deepEqual(toJob({ status: "in_progress", started_at: null, completed_at: null, steps: [step(1, "a", 0), step(2, "b", 1, null, "in_progress"), step(3, "c", 1, null, "queued")] }).steps.map((s) => s.status), ["passing", "pending", "waiting"]);
+});
+
+test("containers start and stop at their own lines, not in the step before", () => {
+  const step = (number: number, name: string, second: number) => ({ number, name, status: "completed", conclusion: "success", started_at: `2026-01-01T10:00:0${second}Z`, completed_at: null });
+  const job = toJob({ status: "completed", started_at: null, completed_at: null, steps: [step(1, "Set up runner", 0), step(2, "Initialize containers", 1), step(3, "Test", 2), step(4, "Stop containers", 3)] });
+  const log = ["0.1Z A job started hook has been configured", "1.1Z still the hook", "1.2Z ##[group]Run '/k8s/index.js'", "2.1Z ##[group]Run npm test", "3.1Z still the tests", "3.2Z Stop and remove container: x"].map((l) => `2026-01-01T10:00:0${l}`).join("\n");
+  assert.deepEqual([1, 2, 3, 4].map((n) => stepLog(log, job.steps, n).at(-1)!.text), ["still the hook", "Run '/k8s/index.js'", "still the tests", "Stop and remove container: x"]);
+});
+
+test("a workflow file's jobs and what each waits for", () => {
+  const yaml = `name: CI
+on:
+  push:
+    jobs: no
+jobs:
+  # a comment
+  detect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: not the job's name
+        run: |
+          needs: nothing
+  "test":
+    name: 'Test \${{ matrix.os }}' # quoted
+    needs: detect
+  lint:
+    needs: [detect,
+      "test"]
+  ship:
+    needs:
+    - lint
+    - 'test'
+    name: Ship it
+env:
+  not_a_job: 1
+`;
+  const want = [
+    { id: "detect", name: null, needs: [] },
+    { id: "test", name: "Test ${{ matrix.os }}", needs: ["detect"] },
+    { id: "lint", name: null, needs: ["detect", "test"] },
+    { id: "ship", name: "Ship it", needs: ["lint", "test"] },
+  ];
+  assert.deepEqual(workflowJobs(yaml), want);
+  assert.deepEqual(workflowJobs(yaml.replaceAll("\n", "\r\n")), want);
+  assert.deepEqual(workflowJobs("not a workflow"), []);
+});
+
+test("checks as a map: jobs after what they waited for, copies in one node, single checks together", () => {
+  const check = (name: string, file: string | null, status: CheckDetail["status"] = "passing", runLive = false): CheckDetail =>
+    ({ name, workflow: file, file, runLive, isRequired: false, status, conclusion: null, startedAt: null, completedAt: null, url: null, title: null, summary: null, annotations: [] });
+  const job = (id: string, needs: string[] = [], name: string | null = null) => ({ id, name, needs });
+  const ci = [job("detect"), job("test", ["detect"], "Test v${{ matrix.os }}"), job("lint", ["detect"]), job("ship", ["detect", "test", "lint"]), job("docs"), job("call", ["ship"])];
+  const own = [check("Test vmac", "ci"), check("Test vlinux (x)", "ci", "failing"), check("detect", "ci"), check("lint", "ci"), check("ship (eu, us", "ci"), check("docs", "ci"), check("call / inner / deep", "ci")];
+  const lanes = checkMap([check("snyk", null), check("scan", "other"), check("a", "ok"), check("b", "ok"), ...own], { ci });
+  assert.deepEqual(lanes.map((l) => [l.key, l.title, l.linked.length, l.loose.length, l.cols, l.rows]), [["ci", "ci", 5, 1, 4, 2], ["ok", "ok", 0, 2, 0, 0], ["alone", null, 0, 2, 0, 0]]);
+  const at = Object.fromEntries(lanes[0]!.linked.map((n) => [n.key, [n.name, n.status, n.checks.length, n.col, n.row, n.needs.join()]]));
+  assert.deepEqual(at, {
+    detect: ["detect", "passing", 1, 0, 0.5, ""],
+    test: ["Test", "failing", 2, 1, 0, "detect"],
+    lint: ["lint", "passing", 1, 1, 1, "detect"],
+    ship: ["ship (eu, us", "passing", 1, 2, 0.5, "test,lint"], // detect is already behind both
+    call: ["call / inner / deep", "passing", 1, 3, 0.5, "ship"],
+  });
+  // A job still to come shows while the run goes on, but not when a check fits no job: it could be that one.
+  const live = (extra: CheckDetail[]) => checkMap([check("detect", "ci", "pending", true), ...extra], { ci: ci.slice(0, 2) })[0]!;
+  assert.deepEqual(live([]).linked.map((n) => [n.key, n.status]), [["detect", "pending"], ["test", "waiting"]]);
+  assert.deepEqual(live([check("renamed", "ci")]).loose.map((n) => n.name), ["detect", "renamed"]);
+  assert.deepEqual(checkMap([check("detect", "ci", "pending", true), check("docs", "ci")], { ci }, 1)[0]!.linked, []); // cut at 100 checks: the rest may have run
+  // A line that skips a column gets a free place there, and the hover path runs through it.
+  const skip = checkMap(["build", "test", "lint", "ship"].map((n) => check(n, "x")), { x: [job("build"), job("test", ["build"]), job("lint"), job("ship", ["test", "lint"])] })[0]!;
+  assert.deepEqual(skip.linked.filter((n) => n.col === 1).map((n) => [n.name, !!n.passes, n.row, n.needs.join()]), [["test", false, 0, "build"], ["lint", true, 1, "lint"]]);
+  assert.equal(skip.linked.find((n) => n.key === "ship")!.needs.length, 2);
+  // A file that names itself in circles still ends.
+  assert.equal(checkMap([check("a", "x"), check("b", "x")], { x: [job("a", ["b"]), job("b", ["a"])] }).length, 1);
 });
 
 test("a check names its pipeline: the Actions workflow, else the CI app", () => {
