@@ -609,6 +609,9 @@ test("jira: keys linked in prose, not in code or existing links; URLs go to My J
     linkJira(md, new Set(["ABC"]), href, true),
     "Fixes [ABC-7](/plugins/my-jira/tickets/ABC-7) and UTF-8.\n`ABC-8` stays\n```\nABC-9\n```\n[ABC-10](/plugins/my-jira/tickets/ABC-10) and [ABC-11](/plugins/my-jira/tickets/ABC-11) plus https://x.io/ABC-12",
   );
+  // A link whose own text has brackets, as Jira bots post it, stays one link.
+  assert.equal(linkJira("[ABC-7 [AuthZ][BE] roles](https://acme.atlassian.net/browse/ABC-7) for ABC-8", new Set(["ABC"]), href, true),
+    "[ABC-7 [AuthZ][BE] roles](/plugins/my-jira/tickets/ABC-7) for [ABC-8](/plugins/my-jira/tickets/ABC-8)");
   // Without My Jira, Jira URLs are left alone and bare keys go to the site.
   assert.equal(linkJira("ABC-7 https://acme.atlassian.net/browse/ABC-1", new Set(["ABC"]), (k) => `https://acme.atlassian.net/browse/${k}`, false),
     "[ABC-7](https://acme.atlassian.net/browse/ABC-7) https://acme.atlassian.net/browse/ABC-1");
