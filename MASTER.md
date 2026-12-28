@@ -124,14 +124,16 @@ bb's `Button` keeps bb's radius: it is bb's component.
 | `prd-rise` | 380ms, 40ms apart, at most 8 steps | rows, tiles, stops and cards when a page or tab opens |
 | `prd-pop` | 420ms to 480ms | a tile's number when it changes, the header's ring |
 | `prd-fill` | 420ms to 600ms | lines between stops, the checks and lines-changed bars |
+| `prd-draw` | 420ms, `clip-path` | a line between two jobs, from the one that ran first |
+| `prd-flow` | 600ms, `stroke-dashoffset` | a line into a job that runs now |
 | `prd-spark` | once | sparks off the ring when you merge from the page |
-| glide | 340ms, `useGlide` | rows and groups that move when one is filtered out, hidden or folded |
+| glide | 340ms, `useGlide` | rows and groups that move when one is filtered out, hidden or folded; with `resizes`, also when one grows on its own (a workflow whose steps or log arrive) |
 | `--prd-ease-out` | cubic-bezier(0.25, 1, 0.5, 1) | hover |
 | `--prd-spring` | cubic-bezier(0.34, 1.3, 0.64, 1) | arrive, expand; peaks 3% past target |
 
-Transform and opacity only, but for the tab highlight, which also changes width. Under `prefers-reduced-motion` every duration is 0ms and
+Transform and opacity only, but for the tab highlight, which also changes width, and the lines between jobs (`clip-path`, `stroke-dashoffset`: painted, never laid out). Under `prefers-reduced-motion` every duration is 0ms and
 jumps scroll instantly. The keyframes keep their own lengths, so every use carries `motion-reduce:animate-none`. Loops only for real loading (refresh spinner, skeleton)
-and for a running check (a ring, one turn a second) while its page reloads itself. They stop under
+and for a running check (a ring, one turn a second; dashes along the line into it) while its page reloads itself. They stop under
 reduced motion too (`motion-safe:`).
 
 ## Components and their states
@@ -147,7 +149,11 @@ reduced motion too (`motion-safe:`).
 | Spine | 3px, state colour | n/a | n/a | 5px for 220ms after a jump | n/a |
 | Move (Overview) | who has to do what, in plain words: an icon in its colour, or the person's picture | with a target: tint, arrow slides | inset ring-2 | opens the check, comment, files or PR | without a target it is text |
 | Story step (Overview) | picture with a badge for its kind, then a bubble as wide as its text (full width with a table: bb sizes a table from its box, and the two would flicker); a review's bubble has its verdict's tint | line comments: tint | inset ring-2 | an open line comment opens in Comments | n/a |
-| `Fold` | text over 420px (description) or 260px (comments) fades out | n/a | tabbing into it opens it | Show more, Show less; the height is not animated | n/a |
+| Workflow (Checks tab) | a panel with the workflow's name; failing or running: its tint. Jobs stand in columns by what they waited for; without a file to read there are no lines, never guessed ones | n/a | n/a | n/a | n/a |
+| Job (on the map) | 64px high, so lines are worked out and never measured: state icon, name, time, then its first error, its copies ("1 of 12 failing") or its matrix values | grows 2%, glow under the pointer, icon grows; its path stays lit and the rest fades to 35% | ring-2 ring, and the same path | open: ring-2 in its colour, and what it has to say under the map | still to come: dashed outline, "Waits for …", not a button |
+| Line between jobs | the colour of the job it leaves; dashed grey when that has not run. It gets a free row in a column it passes, never runs behind a job | off the path: 15% | n/a | into a running job: dashes flow | n/a |
+| Step (in a job) | state icon with a line to the next step, name, a bar for when it ran in the job, time | tint | inset ring-2 | opens its log, scrolled to the first error; a failing step's log is open already | skipped, or the job still runs: text, not a button |
+| `Fold` | text over 420px (description) or 260px (comments, what a check reported) fades out | n/a | tabbing into it opens it | Show more, Show less; the height is not animated | n/a |
 | Comment thread (Comments tab) | card with a tint of its state | n/a | n/a | outlined for 220ms after a jump | n/a |
 | Pill | tone fill + tone text | not interactive | not interactive | not interactive | not interactive |
 | bb Button | bb's own five states | | | | |
@@ -161,7 +167,9 @@ reduced motion too (`motion-safe:`).
   Narrower, the diff takes the full width.
 - **Jumps:** a file from the file list, Show in diff from Comments, j/k between files and n/p between
   unresolved comments (both open the Files tab). Each scrolls smoothly to the target once the diff
-  has laid out, and widens a comment's spine for 220ms.
+  has laid out, and widens a comment's spine for 220ms. A failing or running check from the Overview
+  opens the Checks tab with that check open. A job you click on the map keeps its place on screen, also when
+  the open one above it closes, and what it says scrolls up only when it opens below the lower quarter.
 - **Overview tab:** Your move and Waiting on others (open PRs only) sit in a 20rem column from the
   `@5xl` container width, and above the description when narrower. Then the story, oldest first:
   commits in a row are one step, and line comments join the review they were sent with.
