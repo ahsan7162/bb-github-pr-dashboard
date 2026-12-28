@@ -1,5 +1,5 @@
 // Presentational pieces shared by the list (app.tsx) and detail.tsx.
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { CSSProperties, PointerEvent, ReactNode, RefObject } from "react";
 import type { PrStep } from "./prs";
 import { Icon } from "@/components/ui/icon";
@@ -105,21 +105,23 @@ export function useArrive<T extends HTMLElement>(key: unknown, token: "--prd-arr
 export const RISE = "animate-[prd-rise_380ms_cubic-bezier(0.22,1,0.36,1)_var(--stagger)_backwards] motion-reduce:animate-none";
 export const stagger = (n: number) => ({ "--stagger": `${Math.min(n, 7) * 40}ms` }) as CSSProperties;
 
-const GLIDE = "glide";
+export const GLIDE = "glide";
 /**
  * Elements marked `data-glide="<id>"` slide to a new place instead of jumping there. Call it on every
- * render of the list. One inside another is measured from that one, so no move is counted twice.
+ * render of the list; `resizes` also covers a list whose items grow on their own. One inside another is
+ * measured from that one, so no move is counted twice.
  */
-export function useGlide<T extends HTMLElement>() {
+export function useGlide<T extends HTMLElement>({ resizes = false } = {}) {
   const ref = useRef<T>(null);
   const places = useRef(new Map<string, number>());
-  useLayoutEffect(() => {
+  const glide = useCallback(() => {
     const root = ref.current;
     if (!root) return;
     const items = Array.from(root.querySelectorAll<HTMLElement>("[data-glide]"));
-    for (const el of items) for (const a of el.getAnimations()) if (a.id === GLIDE) a.cancel();
     const top = (el: Element) => el.getBoundingClientRect().top;
-    const now = new Map(items.map((el) => [el.dataset.glide!, top(el) - top(el.parentElement!.closest("[data-glide]") ?? root)]));
+    // How far a running glide has it from its place, so a second measure in the same move changes nothing.
+    const off = (el: Element) => (el.getAnimations().some((a) => a.id === GLIDE) ? new DOMMatrixReadOnly(getComputedStyle(el).transform).m42 : 0);
+    const now = new Map(items.map((el) => [el.dataset.glide!, top(el) - off(el) - top(el.parentElement!.closest("[data-glide]") ?? root)]));
     const before = places.current;
     places.current = now;
     if (reducedMotion()) return;
@@ -127,10 +129,19 @@ export function useGlide<T extends HTMLElement>() {
       const dy = (before.get(el.dataset.glide!) ?? NaN) - now.get(el.dataset.glide!)!;
       // Under 12px is a row's own entrance; over 900px would be a blur across the page.
       if (Math.abs(dy) >= 12 && Math.abs(dy) <= 900) {
-        el.animate([{ transform: `translateY(${dy}px)` }, { transform: "none" }], { id: GLIDE, duration: 340, easing: "cubic-bezier(0.3, 1.25, 0.5, 1)" });
+        const from = dy + off(el);
+        for (const a of el.getAnimations()) if (a.id === GLIDE) a.cancel();
+        el.animate([{ transform: `translateY(${from}px)` }, { transform: "none" }], { id: GLIDE, duration: 340, easing: "cubic-bezier(0.3, 1.25, 0.5, 1)" });
       }
     }
-  });
+  }, []);
+  useLayoutEffect(glide);
+  useEffect(() => {
+    if (!resizes || !ref.current) return;
+    const sizes = new ResizeObserver(glide);
+    sizes.observe(ref.current);
+    return () => sizes.disconnect();
+  }, [resizes, glide]);
   return ref;
 }
 
@@ -536,8 +547,19 @@ export function EmptyState({ icon, children }: { icon?: string; children: ReactN
   );
 }
 
-const SHIMMER =
+export const SHIMMER =
   "bg-muted bg-[linear-gradient(100deg,transparent_30%,color-mix(in_oklab,var(--foreground)_12%,transparent)_50%,transparent_70%)] bg-[length:200%_100%] animate-[prd-shimmer_1.6s_linear_infinite] motion-reduce:animate-none";
+
+/** Lines of text on their way. */
+export function LinesLoading({ label, rows = 4 }: { label: string; rows?: number }) {
+  return (
+    <div aria-busy role="status" aria-label={label} className="space-y-3 py-1.5">
+      {Array.from({ length: rows }, (_, i) => (
+        <div key={i} className={cn("h-3 rounded-full", SHIMMER)} style={{ width: `${70 - ((i * 17) % 40)}%` }} />
+      ))}
+    </div>
+  );
+}
 
 /** Skeleton rows while the first load is in flight. */
 export function Skeleton({ rows = 3 }: { rows?: number }) {
