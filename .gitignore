@@ -1,7 +1,7 @@
 dist/
 node_modules/
 .claude/
-# Media never enters git: bb clones this repo (every branch and tag) on every install. README media is a GitHub attachment.
+# bb clones this repo (every branch and tag) on every install, so the only media in git is the store pictures, screenshots/*.webp. The rest is a GitHub attachment or a release file.
 *.mp4
 *.mov
 *.webm

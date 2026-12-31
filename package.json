@@ -65,7 +65,15 @@
     "github-actions"
   ],
   "bbMarketplace": {
-    "category": "code-and-reviews"
+    "category": "code-and-reviews",
+    "screenshots": [
+      "./screenshots/1-list.webp",
+      "./screenshots/2-overview.webp",
+      "./screenshots/3-checks.webp",
+      "./screenshots/4-files.webp",
+      "./screenshots/5-comments.webp",
+      "./screenshots/6-menu.webp"
+    ]
   },
   "license": "MIT",
   "repository": {

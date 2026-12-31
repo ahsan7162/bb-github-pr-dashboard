@@ -44,5 +44,11 @@ Keep media out of git: bb runs a full `git clone` of this repository on every
 install, so every branch and tag ships. Add README media by dragging it into the
 README in GitHub's web editor, which stores it as an attachment outside git, or by
 attaching it to the release and linking it.
-`npm test` fails if a media file or anything over 1 MB is reachable from any branch
-or tag.
+
+The one exception is the bb store, which reads its pictures from the repository. They
+are the `.webp` files in `screenshots/`, listed under `bbMarketplace` in
+`package.json`, and the store shows new ones after the next release. Replace them only
+when the design changes: the old copies stay in the history, and so in every install.
+
+`npm test` fails if any other media file, or anything over 1 MB, is reachable from any
+branch or tag.
